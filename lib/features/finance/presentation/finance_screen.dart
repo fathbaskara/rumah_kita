@@ -1,0 +1,1322 @@
+import 'package:fl_chart/fl_chart.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/providers/app_providers.dart';
+import '../../../core/utils/formatters.dart';
+import '../../../database/app_database.dart';
+import '../data/finance_repository.dart';
+
+class FinanceScreen extends ConsumerStatefulWidget {
+  const FinanceScreen({super.key});
+
+  @override
+  ConsumerState<FinanceScreen> createState() => _FinanceScreenState();
+}
+
+class _FinanceScreenState extends ConsumerState<FinanceScreen> {
+  late DateTime _selectedMonth;
+  String _authorFilter = 'Semua'; // 'Semua' | 'Suami' | 'Istri'
+
+  @override
+  void initState() {
+    super.initState();
+    final now = DateTime.now();
+    _selectedMonth = DateTime(now.year, now.month, 1);
+  }
+
+  void _shiftMonth(int delta) {
+    setState(() {
+      _selectedMonth = DateTime(
+        _selectedMonth.year,
+        _selectedMonth.month + delta,
+        1,
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final repo = ref.watch(financeRepositoryProvider);
+    final profile = ref.watch(deviceProfileProvider);
+    final theme = Theme.of(context);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Keuangan Rumah'),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: Chip(
+              avatar: Icon(
+                profile.role == 'Istri' ? Icons.face_3 : Icons.face,
+                size: 18,
+              ),
+              label: Text(
+                profile.displayName,
+                style: const TextStyle(fontSize: 12),
+              ),
+              visualDensity: VisualDensity.compact,
+            ),
+          ),
+        ],
+      ),
+      body: StreamBuilder<List<WalletWithBalance>>(
+        stream: repo.watchWalletsWithBalances(),
+        builder: (context, walletSnap) {
+          final wallets = walletSnap.data ?? const <WalletWithBalance>[];
+          final walletMap = {
+            for (final w in wallets) w.wallet.id: w.wallet.name,
+          };
+          final totalAllWallets = wallets
+              .where((w) => !w.isCreditAccount)
+              .fold<int>(0, (sum, w) => sum + w.currentBalanceIdr);
+          final cashWallets = wallets
+              .where((w) => !w.isCreditAccount)
+              .map((w) => w.wallet)
+              .toList();
+
+          return StreamBuilder<List<FinanceTransaction>>(
+            stream: repo.watchTransactionsForMonth(
+              year: _selectedMonth.year,
+              month: _selectedMonth.month,
+              roleOrAuthorFilter: _authorFilter,
+            ),
+            builder: (context, txSnap) {
+              final txs = txSnap.data ?? const <FinanceTransaction>[];
+              var monthIncome = 0;
+              var monthExpense = 0;
+              final byCategory = <String, int>{};
+
+              for (final tx in txs) {
+                if (tx.linkedSourceType == 'credit_repayment') continue;
+                if (tx.type == 'income') {
+                  monthIncome += tx.amountIdr;
+                } else {
+                  monthExpense += tx.amountIdr;
+                  byCategory[tx.category] =
+                      (byCategory[tx.category] ?? 0) + tx.amountIdr;
+                }
+              }
+
+              return ListView(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+                children: [
+                  // Month Picker & Spouse Filter
+                  Row(
+                    children: [
+                      IconButton.filledTonal(
+                        onPressed: () => _shiftMonth(-1),
+                        icon: const Icon(Icons.chevron_left),
+                        tooltip: 'Bulan Sebelumnya',
+                      ),
+                      Expanded(
+                        child: Center(
+                          child: Text(
+                            IdFormatters.monthYear(_selectedMonth),
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                      IconButton.filledTonal(
+                        onPressed: () => _shiftMonth(1),
+                        icon: const Icon(Icons.chevron_right),
+                        tooltip: 'Bulan Berikutnya',
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(
+                        value: 'Semua',
+                        label: Text('Gabungan'),
+                        icon: Icon(Icons.people_alt_outlined, size: 18),
+                      ),
+                      ButtonSegment(
+                        value: 'Suami',
+                        label: Text('Suami'),
+                        icon: Icon(Icons.person_outline, size: 18),
+                      ),
+                      ButtonSegment(
+                        value: 'Istri',
+                        label: Text('Istri'),
+                        icon: Icon(Icons.person_2_outlined, size: 18),
+                      ),
+                    ],
+                    selected: {_authorFilter},
+                    onSelectionChanged: (s) {
+                      setState(() => _authorFilter = s.first);
+                    },
+                  ),
+                  const SizedBox(height: 14),
+
+                  // Summary Card
+                  Container(
+                    padding: const EdgeInsets.all(18),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          theme.colorScheme.primary,
+                          theme.colorScheme.tertiary,
+                        ],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Total Saldo Seluruh Dompet',
+                          style: TextStyle(
+                            color: theme.colorScheme.onPrimary.withValues(
+                              alpha: 0.85,
+                            ),
+                            fontSize: 13,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          IdFormatters.rupiah(totalAllWallets),
+                          style: TextStyle(
+                            color: theme.colorScheme.onPrimary,
+                            fontSize: 26,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const Divider(color: Colors.white24, height: 24),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _SummaryMetric(
+                                label: 'Pemasukan',
+                                value: IdFormatters.rupiah(monthIncome),
+                                icon: Icons.south_west_rounded,
+                                accent: const Color(0xFF86EFAC),
+                              ),
+                            ),
+                            Expanded(
+                              child: _SummaryMetric(
+                                label: 'Pengeluaran',
+                                value: IdFormatters.rupiah(monthExpense),
+                                icon: Icons.north_east_rounded,
+                                accent: const Color(0xFFFCA5A5),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          'Selisih Bulan Ini: ${IdFormatters.rupiah(monthIncome - monthExpense, showSign: true)}',
+                          style: TextStyle(
+                            color: theme.colorScheme.onPrimary,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+
+                  // Wallets Horizontal Section
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Dompet & Rekening',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: () => _showWalletDialog(context, repo),
+                        icon: const Icon(Icons.add_card_outlined, size: 18),
+                        label: const Text('Dompet'),
+                      ),
+                    ],
+                  ),
+                  SizedBox(
+                    height: 82,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: wallets.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 10),
+                      itemBuilder: (context, idx) {
+                        final wb = wallets[idx];
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: () =>
+                              _showWalletDialog(context, repo, existing: wb),
+                          child: Container(
+                            width: 168,
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.surfaceContainerHighest
+                                  .withValues(alpha: 0.6),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: theme.colorScheme.outlineVariant,
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  wb.wallet.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                if (wb.isCreditAccount) ...[
+                                  Text(
+                                    'Sisa: ${IdFormatters.rupiah(wb.remainingLimitIdr)}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: theme.colorScheme.tertiary,
+                                    ),
+                                  ),
+                                  Text(
+                                    'Terpakai ${IdFormatters.rupiah(wb.usedCreditIdr)}${wb.wallet.dueDay != null ? ' • JT tgl ${wb.wallet.dueDay}' : ''}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 10,
+                                      color: Colors.grey,
+                                    ),
+                                  ),
+                                ] else
+                                  Text(
+                                    IdFormatters.rupiah(wb.currentBalanceIdr),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w800,
+                                      color: wb.currentBalanceIdr >= 0
+                                          ? theme.colorScheme.primary
+                                          : theme.colorScheme.error,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+
+                  // Active CC / PayLater Installments Section
+                  StreamBuilder<List<InstallmentPlanDetail>>(
+                    stream: repo.watchActiveInstallmentPlans(),
+                    builder: (context, planSnap) {
+                      final plans = (planSnap.data ?? const [])
+                          .where((p) => p.nextUnpaid != null)
+                          .toList();
+                      if (plans.isEmpty) return const SizedBox.shrink();
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const SizedBox(height: 16),
+                          Text(
+                            'Cicilan & Tagihan CC / PayLater (${plans.length})',
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          ...plans.map((detail) {
+                            final next = detail.nextUnpaid!;
+                            return Card(
+                              margin: const EdgeInsets.only(bottom: 8),
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                side: BorderSide(
+                                  color: theme.colorScheme.outlineVariant,
+                                ),
+                              ),
+                              child: ListTile(
+                                leading: CircleAvatar(
+                                  backgroundColor:
+                                      theme.colorScheme.tertiaryContainer,
+                                  child: Icon(
+                                    Icons.credit_card,
+                                    color:
+                                        theme.colorScheme.onTertiaryContainer,
+                                    size: 19,
+                                  ),
+                                ),
+                                title: Text(
+                                  detail.plan.title,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13.5,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  '${detail.walletName} • Cicilan ${next.installmentNumber}/${detail.plan.totalMonths} (${IdFormatters.rupiah(next.amountIdr)})\nJatuh tempo: ${IdFormatters.dateShort(DateTime.fromMillisecondsSinceEpoch(next.dueDate))} • Sisa total: ${IdFormatters.rupiah(detail.remainingAmountIdr)}',
+                                  style: const TextStyle(fontSize: 11.5),
+                                ),
+                                trailing: FilledButton.tonal(
+                                  onPressed: () => _showPayInstallmentDialog(
+                                    context,
+                                    repo,
+                                    detail,
+                                    cashWallets,
+                                  ),
+                                  child: const Text('Bayar'),
+                                ),
+                              ),
+                            );
+                          }),
+                        ],
+                      );
+                    },
+                  ),
+
+                  // Spending Category Breakdown Chart
+                  if (byCategory.isNotEmpty) ...[
+                    const SizedBox(height: 18),
+                    _CategoryBreakdownCard(
+                      byCategory: byCategory,
+                      totalExpense: monthExpense,
+                    ),
+                  ],
+
+                  const SizedBox(height: 18),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Riwayat Kronologis (${txs.length})',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+
+                  if (txs.isEmpty)
+                    Card(
+                      elevation: 0,
+                      color: theme.colorScheme.surfaceContainerLow,
+                      child: const Padding(
+                        padding: EdgeInsets.all(28),
+                        child: Column(
+                          children: [
+                            Icon(
+                              Icons.receipt_long_outlined,
+                              size: 42,
+                              color: Colors.grey,
+                            ),
+                            SizedBox(height: 10),
+                            Text(
+                              'Belum ada catatan pemasukan atau pengeluaran pada bulan ini.',
+                              textAlign: TextAlign.center,
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  else
+                    ...txs.map((tx) {
+                      final isIncome = tx.type == 'income';
+                      final isVehicleLinked =
+                          tx.linkedSourceType == 'vehicle_log';
+                      final walletName =
+                          walletMap[tx.walletId] ?? 'Dompet Rumah';
+
+                      return Card(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          side: BorderSide(
+                            color: theme.colorScheme.outlineVariant.withValues(
+                              alpha: 0.7,
+                            ),
+                          ),
+                        ),
+                        child: ListTile(
+                          onTap: () => _showTransactionSheet(
+                            context,
+                            repo,
+                            wallets.map((e) => e.wallet).toList(),
+                            existing: tx,
+                          ),
+                          leading: CircleAvatar(
+                            backgroundColor: isIncome
+                                ? const Color(0xFFDCFCE7)
+                                : const Color(0xFFFEE2E2),
+                            child: Icon(
+                              isVehicleLinked
+                                  ? Icons.two_wheeler_rounded
+                                  : (isIncome
+                                        ? Icons.trending_up_rounded
+                                        : Icons.shopping_bag_outlined),
+                              color: isIncome
+                                  ? const Color(0xFF15803D)
+                                  : const Color(0xFFB91C1C),
+                              size: 20,
+                            ),
+                          ),
+                          title: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  tx.category,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                IdFormatters.rupiah(
+                                  isIncome ? tx.amountIdr : -tx.amountIdr,
+                                  showSign: true,
+                                ),
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 14,
+                                  color: isIncome
+                                      ? const Color(0xFF15803D)
+                                      : const Color(0xFFB91C1C),
+                                ),
+                              ),
+                            ],
+                          ),
+                          subtitle: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (tx.note.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 2),
+                                  child: Text(
+                                    tx.note,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              const SizedBox(height: 4),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    IdFormatters.dateTimeShort(
+                                      DateTime.fromMillisecondsSinceEpoch(
+                                        tx.transactionDate,
+                                      ),
+                                    ),
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                  Text(
+                                    '• $walletName',
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                  _AuthorBadge(authorName: tx.authorName),
+                                  if (isVehicleLinked)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 1,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color:
+                                            theme.colorScheme.tertiaryContainer,
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Text(
+                                        'Kendaraan',
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w600,
+                                          color: theme
+                                              .colorScheme
+                                              .onTertiaryContainer,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                          trailing: IconButton(
+                            icon: const Icon(Icons.delete_outline, size: 20),
+                            tooltip: 'Hapus',
+                            onPressed: () async {
+                              final ok = await showDialog<bool>(
+                                context: context,
+                                builder: (ctx) => AlertDialog(
+                                  title: const Text('Hapus Catatan?'),
+                                  content: Text(
+                                    'Hapus "${tx.category}" sebesar ${IdFormatters.rupiah(tx.amountIdr)}?',
+                                  ),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () =>
+                                          Navigator.pop(ctx, false),
+                                      child: const Text('Batal'),
+                                    ),
+                                    FilledButton(
+                                      onPressed: () => Navigator.pop(ctx, true),
+                                      child: const Text('Hapus'),
+                                    ),
+                                  ],
+                                ),
+                              );
+                              if (ok == true) {
+                                await repo.softDeleteTransaction(tx.id);
+                              }
+                            },
+                          ),
+                        ),
+                      );
+                    }),
+                ],
+              );
+            },
+          );
+        },
+      ),
+      floatingActionButton: StreamBuilder<List<Wallet>>(
+        stream: repo.watchActiveWallets(),
+        builder: (context, snap) {
+          final wallets = snap.data ?? const <Wallet>[];
+          return FloatingActionButton.extended(
+            onPressed: () => _showTransactionSheet(context, repo, wallets),
+            icon: const Icon(Icons.add),
+            label: const Text('Catat Keuangan'),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _showPayInstallmentDialog(
+    BuildContext context,
+    FinanceRepository repo,
+    InstallmentPlanDetail detail,
+    List<Wallet> cashWallets,
+  ) async {
+    final next = detail.nextUnpaid;
+    if (next == null) return;
+    var sourceId = cashWallets.isNotEmpty
+        ? cashWallets.first.id
+        : 'wallet-default-tunai';
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Text('Bayar Cicilan ${next.installmentNumber}/${detail.plan.totalMonths}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${detail.plan.title} (${detail.walletName})',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              Text('Nominal: ${IdFormatters.rupiah(next.amountIdr)}'),
+              const SizedBox(height: 12),
+              if (cashWallets.isNotEmpty)
+                DropdownButtonFormField<String>(
+                  initialValue: cashWallets.any((w) => w.id == sourceId)
+                      ? sourceId
+                      : cashWallets.first.id,
+                  decoration: const InputDecoration(
+                    labelText: 'Bayar dari Dompet / Rekening',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: cashWallets
+                      .map(
+                        (w) => DropdownMenuItem(value: w.id, child: Text(w.name)),
+                      )
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setLocal(() => sourceId = v);
+                  },
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                await repo.payInstallment(
+                  plan: detail.plan,
+                  payment: next,
+                  sourceCashWalletId: sourceId,
+                );
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+              child: const Text('Bayar Sekarang'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showWalletDialog(
+    BuildContext context,
+    FinanceRepository repo, {
+    WalletWithBalance? existing,
+  }) async {
+    final nameCtrl = TextEditingController(text: existing?.wallet.name ?? '');
+    final initCtrl = TextEditingController(
+      text: existing != null ? existing.wallet.initialBalanceIdr.toString() : '0',
+    );
+    final limitCtrl = TextEditingController(
+      text: existing != null && existing.wallet.creditLimitIdr > 0
+          ? existing.wallet.creditLimitIdr.toString()
+          : '',
+    );
+    final stmtDayCtrl = TextEditingController(
+      text: existing?.wallet.statementDay?.toString() ?? '',
+    );
+    final dueDayCtrl = TextEditingController(
+      text: existing?.wallet.dueDay?.toString() ?? '',
+    );
+    var walletType = existing?.wallet.walletType ?? 'bank';
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final isCredit =
+              walletType == 'credit_card' || walletType == 'paylater';
+          return AlertDialog(
+          title: Text(
+            existing == null ? 'Tambah Dompet / CC / PayLater' : 'Edit Dompet',
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Nama (mis. BCA / CC Mandiri / SPayLater)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: walletType,
+                decoration: const InputDecoration(
+                  labelText: 'Jenis',
+                  border: OutlineInputBorder(),
+                ),
+                items: const [
+                  DropdownMenuItem(value: 'cash', child: Text('Tunai')),
+                  DropdownMenuItem(
+                    value: 'bank',
+                    child: Text('Rekening Bank / E-Wallet'),
+                  ),
+                  DropdownMenuItem(value: 'savings', child: Text('Tabungan')),
+                  DropdownMenuItem(
+                    value: 'credit_card',
+                    child: Text('Kartu Kredit (CC)'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'paylater',
+                    child: Text('PayLater / Cicilan'),
+                  ),
+                ],
+                onChanged: (v) {
+                  if (v != null) setLocal(() => walletType = v);
+                },
+              ),
+              const SizedBox(height: 12),
+              if (isCredit) ...[
+                TextField(
+                  controller: limitCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Limit Kredit / PayLater (Rp)',
+                    prefixText: 'Rp ',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: stmtDayCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Tgl Cetak (1-28)',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: dueDayCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Tgl Jatuh Tempo',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ] else
+                TextField(
+                  controller: initCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Saldo Awal (Rp)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+            ],
+          ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                if (nameCtrl.text.trim().isEmpty) return;
+                await repo.saveWallet(
+                  id: existing?.wallet.id,
+                  name: nameCtrl.text,
+                  walletType: walletType,
+                  initialBalanceIdr: isCredit
+                      ? 0
+                      : IdFormatters.parseDigits(initCtrl.text),
+                  creditLimitIdr: isCredit
+                      ? IdFormatters.parseDigits(limitCtrl.text)
+                      : 0,
+                  statementDay: isCredit
+                      ? int.tryParse(stmtDayCtrl.text.trim())
+                      : null,
+                  dueDay: isCredit
+                      ? int.tryParse(dueDayCtrl.text.trim())
+                      : null,
+                );
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+              child: const Text('Simpan'),
+            ),
+          ],
+        );
+        },
+      ),
+    );
+  }
+
+  Future<void> _showTransactionSheet(
+    BuildContext context,
+    FinanceRepository repo,
+    List<Wallet> wallets, {
+    FinanceTransaction? existing,
+  }) async {
+    var type = existing?.type ?? 'expense';
+    final amountCtrl = TextEditingController(
+      text: existing != null ? existing.amountIdr.toString() : '',
+    );
+    final noteCtrl = TextEditingController(text: existing?.note ?? '');
+    var selectedCategory =
+        existing?.category ??
+        (type == 'income'
+            ? FinanceRepository.incomeCategories.first
+            : FinanceRepository.expenseCategories.first);
+    final customCatCtrl = TextEditingController();
+    var selectedWalletId =
+        existing?.walletId ??
+        (wallets.isNotEmpty ? wallets.first.id : 'wallet-default-tunai');
+    var isInstallment = false;
+    var tenorMonths = 3;
+    final installmentTitleCtrl = TextEditingController();
+    var txDateTime = existing != null
+        ? DateTime.fromMillisecondsSinceEpoch(existing.transactionDate)
+        : DateTime.now();
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final categories = type == 'income'
+              ? FinanceRepository.incomeCategories
+              : FinanceRepository.expenseCategories;
+          if (!categories.contains(selectedCategory) &&
+              customCatCtrl.text.isEmpty) {
+            customCatCtrl.text = selectedCategory;
+            selectedCategory = 'Lainnya';
+          }
+
+          return Padding(
+            padding: EdgeInsets.only(
+              left: 20,
+              right: 20,
+              bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    existing == null
+                        ? 'Catat Pemasukan / Pengeluaran'
+                        : 'Edit Transaksi',
+                    style: Theme.of(ctx).textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(
+                        value: 'expense',
+                        label: Text('Pengeluaran'),
+                        icon: Icon(Icons.remove_circle_outline),
+                      ),
+                      ButtonSegment(
+                        value: 'income',
+                        label: Text('Pemasukan'),
+                        icon: Icon(Icons.add_circle_outline),
+                      ),
+                    ],
+                    selected: {type},
+                    onSelectionChanged: (s) {
+                      setLocal(() {
+                        type = s.first;
+                        selectedCategory = type == 'income'
+                            ? FinanceRepository.incomeCategories.first
+                            : FinanceRepository.expenseCategories.first;
+                      });
+                    },
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: amountCtrl,
+                    keyboardType: TextInputType.number,
+                    autofocus: existing == null,
+                    decoration: const InputDecoration(
+                      labelText: 'Nominal (Rp)',
+                      prefixText: 'Rp ',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: categories.contains(selectedCategory)
+                        ? selectedCategory
+                        : 'Lainnya',
+                    decoration: const InputDecoration(
+                      labelText: 'Kategori',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: categories
+                        .map(
+                          (c) => DropdownMenuItem(value: c, child: Text(c)),
+                        )
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setLocal(() => selectedCategory = v);
+                    },
+                  ),
+                  if (selectedCategory == 'Lainnya') ...[
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: customCatCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Nama Kategori Kustom (opsional)',
+                        hintText: 'Mis. Langganan Gas / Servis AC',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  if (wallets.isNotEmpty)
+                    DropdownButtonFormField<String>(
+                      initialValue: wallets.any((w) => w.id == selectedWalletId)
+                          ? selectedWalletId
+                          : wallets.first.id,
+                      decoration: const InputDecoration(
+                        labelText: 'Dompet / Rekening / CC / PayLater',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: wallets
+                          .map(
+                            (w) => DropdownMenuItem(
+                              value: w.id,
+                              child: Text(w.name),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) setLocal(() => selectedWalletId = v);
+                      },
+                    ),
+                  if (existing == null &&
+                      type == 'expense' &&
+                      wallets.any(
+                        (w) =>
+                            w.id == selectedWalletId &&
+                            (w.walletType == 'credit_card' ||
+                                w.walletType == 'paylater'),
+                      )) ...[
+                    const SizedBox(height: 8),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Jadikan Cicilan Bulanan?'),
+                      subtitle: const Text(
+                        'Otomatis buat jadwal cicilan & potong limit CC/PayLater',
+                        style: TextStyle(fontSize: 11.5),
+                      ),
+                      value: isInstallment,
+                      onChanged: (v) => setLocal(() => isInstallment = v),
+                    ),
+                    if (isInstallment) ...[
+                      TextField(
+                        controller: installmentTitleCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Nama Barang / Transaksi Cicilan',
+                          hintText: 'Mis. Kulkas / HP / Tiket Pesawat',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        children: [3, 6, 12, 24]
+                            .map(
+                              (m) => ChoiceChip(
+                                label: Text('${m}x'),
+                                selected: tenorMonths == m,
+                                onSelected: (_) =>
+                                    setLocal(() => tenorMonths = m),
+                              ),
+                            )
+                            .toList(),
+                      ),
+                    ],
+                  ],
+                  const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final pickedDate = await showDatePicker(
+                        context: ctx,
+                        initialDate: txDateTime,
+                        firstDate: DateTime(2020),
+                        lastDate: DateTime(2035),
+                      );
+                      if (pickedDate == null || !ctx.mounted) return;
+                      final pickedTime = await showTimePicker(
+                        context: ctx,
+                        initialTime: TimeOfDay.fromDateTime(txDateTime),
+                      );
+                      setLocal(() {
+                        txDateTime = DateTime(
+                          pickedDate.year,
+                          pickedDate.month,
+                          pickedDate.day,
+                          pickedTime?.hour ?? txDateTime.hour,
+                          pickedTime?.minute ?? txDateTime.minute,
+                        );
+                      });
+                    },
+                    icon: const Icon(Icons.calendar_today_outlined, size: 18),
+                    label: Text(
+                      'Waktu: ${IdFormatters.dateTimeShort(txDateTime)}',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: noteCtrl,
+                    maxLines: 2,
+                    decoration: const InputDecoration(
+                      labelText: 'Catatan / Keterangan',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                    onPressed: () async {
+                      final amount = IdFormatters.parseDigits(amountCtrl.text);
+                      if (amount <= 0) {
+                        ScaffoldMessenger.of(ctx).showSnackBar(
+                          const SnackBar(
+                            content: Text('Masukkan nominal lebih dari Rp 0'),
+                          ),
+                        );
+                        return;
+                      }
+                      final finalCategory =
+                          (selectedCategory == 'Lainnya' &&
+                              customCatCtrl.text.trim().isNotEmpty)
+                          ? customCatCtrl.text.trim()
+                          : selectedCategory;
+
+                      if (existing == null &&
+                          type == 'expense' &&
+                          isInstallment) {
+                        await repo.createInstallmentPlan(
+                          creditWalletId: selectedWalletId,
+                          title: installmentTitleCtrl.text.trim().isEmpty
+                              ? finalCategory
+                              : installmentTitleCtrl.text.trim(),
+                          category: finalCategory,
+                          principalAmountIdr: amount,
+                          totalMonths: tenorMonths,
+                          startDate: txDateTime,
+                          note: noteCtrl.text,
+                        );
+                      } else {
+                        await repo.saveTransaction(
+                          id: existing?.id,
+                          type: type,
+                          amountIdr: amount,
+                          category: finalCategory,
+                          walletId: selectedWalletId,
+                          transactionDate: txDateTime,
+                          note: noteCtrl.text,
+                          linkedSourceType: existing?.linkedSourceType,
+                          linkedSourceId: existing?.linkedSourceId,
+                        );
+                      }
+                      if (ctx.mounted) Navigator.pop(ctx);
+                    },
+                    icon: const Icon(Icons.check),
+                    label: const Text('Simpan Transaksi'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _SummaryMetric extends StatelessWidget {
+  final String label;
+  final String value;
+  final IconData icon;
+  final Color accent;
+
+  const _SummaryMetric({
+    required this.label,
+    required this.value,
+    required this.icon,
+    required this.accent,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        CircleAvatar(
+          radius: 15,
+          backgroundColor: Colors.white12,
+          child: Icon(icon, size: 16, color: accent),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: const TextStyle(color: Colors.white70, fontSize: 11),
+              ),
+              Text(
+                value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 13,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _AuthorBadge extends StatelessWidget {
+  final String authorName;
+
+  const _AuthorBadge({required this.authorName});
+
+  @override
+  Widget build(BuildContext context) {
+    final isWife = authorName.toLowerCase().contains('istri');
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      decoration: BoxDecoration(
+        color: isWife ? const Color(0xFFFCE7F3) : const Color(0xFFDBEAFE),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        authorName,
+        style: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          color: isWife ? const Color(0xFF9D174D) : const Color(0xFF1E40AF),
+        ),
+      ),
+    );
+  }
+}
+
+class _CategoryBreakdownCard extends StatelessWidget {
+  final Map<String, int> byCategory;
+  final int totalExpense;
+
+  const _CategoryBreakdownCard({
+    required this.byCategory,
+    required this.totalExpense,
+  });
+
+  static const _palette = [
+    Color(0xFF0F766E),
+    Color(0xFF2563EB),
+    Color(0xFFD97706),
+    Color(0xFFDC2626),
+    Color(0xFF7C3AED),
+    Color(0xFFDB2777),
+    Color(0xFF059669),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final sorted = byCategory.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final top = sorted.take(6).toList();
+
+    return Card(
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Proporsi Pengeluaran',
+              style: Theme.of(
+                context,
+              ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                SizedBox(
+                  width: 110,
+                  height: 110,
+                  child: PieChart(
+                    PieChartData(
+                      centerSpaceRadius: 26,
+                      sectionsSpace: 2,
+                      sections: List.generate(top.length, (i) {
+                        final entry = top[i];
+                        final pct = totalExpense > 0
+                            ? (entry.value * 100 / totalExpense)
+                            : 0.0;
+                        return PieChartSectionData(
+                          value: entry.value.toDouble(),
+                          color: _palette[i % _palette.length],
+                          radius: 26,
+                          showTitle: pct >= 14,
+                          title: '${pct.round()}%',
+                          titleStyle: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        );
+                      }),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: List.generate(top.length, (i) {
+                      final entry = top[i];
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2.5),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 10,
+                              height: 10,
+                              decoration: BoxDecoration(
+                                color: _palette[i % _palette.length],
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                entry.key,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ),
+                            Text(
+                              IdFormatters.rupiah(entry.value),
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
