@@ -5,6 +5,7 @@ import 'package:rumah_kita/database/app_database.dart';
 import 'package:rumah_kita/features/finance/data/finance_repository.dart';
 import 'package:rumah_kita/features/prayer/domain/offline_prayer_calculator.dart';
 import 'package:rumah_kita/features/sync/domain/chronological_merge_engine.dart';
+import 'package:rumah_kita/features/sync/domain/external_import_service.dart';
 import 'package:rumah_kita/features/sync/services/lan_sync_service.dart';
 import 'package:rumah_kita/features/vehicles/data/vehicle_repository.dart';
 import 'package:rumah_kita/features/vehicles/domain/vehicle_calculator_service.dart';
@@ -291,5 +292,58 @@ void main() {
     } finally {
       await hostSvc.stopHosting();
     }
+  });
+
+  test('ExternalImportService parses AI markdown JSON, is idempotent, and syncs', () async {
+    final a = Phone('hpsuami', 'Suami');
+    final b = Phone('hpistri', 'Istri');
+    final importer = ExternalImportService(
+      db: a.db,
+      hlc: a.hlc,
+      mergeEngine: a.engine,
+    );
+
+    final prompt = ExternalImportService.buildAiConversionPrompt(ImportScope.all);
+    expect(prompt.contains('rumah_kita_import'), true);
+
+    const aiReply = '''
+Berikut hasil konversi data Anda:
+```json
+{
+  "format": "rumah_kita_import",
+  "version": 1,
+  "transactions": [
+    {"type": "expense", "amountIdr": 65000, "category": "Belanja Dapur & Makan", "walletName": "OVO", "date": "2026-12-05T12:00:00", "note": "Makan siang"}
+  ],
+  "assets": [
+    {"name": "Microwave", "category": "Elektronik", "roomLocation": "Dapur", "purchaseDate": "2025-01-10", "purchasePriceIdr": 1200000, "expectedQty": 1, "condition": "baik"}
+  ]
+}
+```
+''';
+
+    final preview = await importer.parseAndPreview(
+      rawInput: aiReply,
+      profile: a.profile,
+    );
+    expect(preview.transactions.length, 1);
+    expect(preview.newWalletNames, ['OVO']);
+    expect(preview.assets.length, 1);
+
+    final m1 = await importer.commitImport(preview: preview, profile: a.profile);
+    expect(m1.inserted, 3); // 1 new wallet + 1 tx + 1 asset
+
+    // Re-importing the exact same JSON must not duplicate rows
+    final preview2 = await importer.parseAndPreview(
+      rawInput: aiReply,
+      profile: a.profile,
+    );
+    await importer.commitImport(preview: preview2, profile: a.profile);
+    expect((await a.db.select(a.db.transactions).get()).length, 1);
+
+    // Sync imported data to Wife's phone
+    await b.engine.applyPayload(await a.export());
+    expect((await b.db.select(b.db.transactions).get()).length, 1);
+    expect((await b.db.select(b.db.assets).get()).length, 1);
   });
 }

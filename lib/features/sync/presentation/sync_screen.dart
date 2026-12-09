@@ -18,6 +18,7 @@ import '../../assets/data/asset_repository.dart';
 import '../../vehicles/data/vehicle_repository.dart';
 import '../domain/chronological_merge_engine.dart';
 import '../services/lan_sync_service.dart';
+import 'external_import_screen.dart';
 
 final mergeEngineProvider = Provider<ChronologicalMergeEngine>((ref) {
   return ChronologicalMergeEngine(
@@ -380,6 +381,33 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 16),
+          Card(
+            elevation: 0,
+            color: theme.colorScheme.secondaryContainer.withValues(alpha: 0.5),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: ListTile(
+              leading: const Icon(Icons.auto_awesome_outlined),
+              title: const Text(
+                'Impor dari Aplikasi Lain (via Prompt AI)',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+              ),
+              subtitle: const Text(
+                'Salin prompt untuk ChatGPT/Gemini agar ekspor aplikasi lama dikonversi ke RumahKita.',
+                style: TextStyle(fontSize: 11.5),
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const ExternalImportScreen(),
+                  ),
+                );
+              },
+            ),
           ),
           const SizedBox(height: 18),
           Text(
