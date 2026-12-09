@@ -5,6 +5,7 @@ import 'package:rumah_kita/database/app_database.dart';
 import 'package:rumah_kita/features/finance/data/finance_repository.dart';
 import 'package:rumah_kita/features/prayer/domain/offline_prayer_calculator.dart';
 import 'package:rumah_kita/features/sync/domain/chronological_merge_engine.dart';
+import 'package:rumah_kita/features/sync/services/lan_sync_service.dart';
 import 'package:rumah_kita/features/vehicles/data/vehicle_repository.dart';
 import 'package:rumah_kita/features/vehicles/domain/vehicle_calculator_service.dart';
 import 'package:rumah_kita/core/profile/device_profile.dart';
@@ -211,5 +212,84 @@ void main() {
     final bPlans = await b.finance.watchActiveInstallmentPlans().first;
     expect(bPlans.length, 1);
     expect(bPlans.first.plan.paidMonths, 1);
+  });
+
+  test('Drift watch stream refreshes immediately after applyPayload', () async {
+    final a = Phone('hpsuami', 'Suami');
+    final b = Phone('hpistri', 'Istri');
+
+    final emittedCounts = <int>[];
+    final sub = a.finance
+        .watchTransactionsForMonth(year: 2026, month: 12)
+        .listen((txs) => emittedCounts.add(txs.length));
+
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    expect(emittedCounts.last, 0);
+
+    await b.finance.saveTransaction(
+      type: 'expense',
+      amountIdr: 75000,
+      category: 'Belanja Dapur & Makan',
+      walletId: 'wallet-default-tunai',
+      transactionDate: DateTime(2026, 12, 9, 10),
+    );
+    await a.engine.applyPayload(await b.export());
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+
+    expect(emittedCounts.last, 1);
+    await sub.cancel();
+  });
+
+  test('2-way LanSyncService HTTP loopback sync updates both Host and Client', () async {
+    final hostPhone = Phone('hpsuami', 'Suami');
+    final clientPhone = Phone('hpistri', 'Istri');
+
+    await hostPhone.finance.saveTransaction(
+      type: 'expense',
+      amountIdr: 45000,
+      category: 'BBM Kendaraan',
+      walletId: 'wallet-default-tunai',
+      transactionDate: DateTime(2026, 12, 9, 8),
+    );
+    await clientPhone.finance.saveTransaction(
+      type: 'expense',
+      amountIdr: 95000,
+      category: 'Belanja Dapur & Makan',
+      walletId: 'wallet-default-tunai',
+      transactionDate: DateTime(2026, 12, 9, 9),
+    );
+
+    var hostCallbackFired = false;
+    final hostSvc = LanSyncService(
+      engine: hostPhone.engine,
+      profile: () => hostPhone.profile,
+      afterMerge: () async {},
+      onHostSynced: (name, role, merged) {
+        hostCallbackFired = merged.inserted == 1;
+      },
+    );
+    final clientSvc = LanSyncService(
+      engine: clientPhone.engine,
+      profile: () => clientPhone.profile,
+      afterMerge: () async {},
+    );
+
+    await hostSvc.startHosting(port: 0);
+    try {
+      final report = await clientSvc.syncWithAny(
+        ips: ['127.0.0.1'],
+        port: hostSvc.boundPort!,
+        code: hostPhone.profile.pairingCode,
+      );
+      expect(report.merged.inserted, 1);
+      expect(hostCallbackFired, true);
+
+      final hostTxs = await hostPhone.db.select(hostPhone.db.transactions).get();
+      final clientTxs = await clientPhone.db.select(clientPhone.db.transactions).get();
+      expect(hostTxs.length, 2);
+      expect(clientTxs.length, 2);
+    } finally {
+      await hostSvc.stopHosting();
+    }
   });
 }

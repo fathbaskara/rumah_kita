@@ -47,22 +47,31 @@ class SyncScreen extends ConsumerStatefulWidget {
 }
 
 class _SyncScreenState extends ConsumerState<SyncScreen> {
-  String? _ip;
+  List<String> _ips = const [];
   bool _hosting = false;
   bool _busy = false;
   String _status = '';
   List<DiscoveredPeer> _peers = const [];
   final _ipCtrl = TextEditingController();
 
+  String? get _ip => _ips.isNotEmpty ? _ips.first : null;
+
   @override
   void initState() {
     super.initState();
-    LanSyncService.localIp().then((v) {
-      if (mounted) setState(() => _ip = v);
-    });
-    ref.read(lanSyncServiceProvider).events.listen((e) {
+    _refreshIps();
+    final svc = ref.read(lanSyncServiceProvider);
+    svc.onHostSynced = (peerName, peerRole, merged) {
+      _logHistory(peerName, peerRole, merged, 'wifi_host');
+    };
+    svc.events.listen((e) {
       if (mounted) setState(() => _status = e);
     });
+  }
+
+  Future<void> _refreshIps() async {
+    final ips = await LanSyncService.localIps();
+    if (mounted) setState(() => _ips = ips);
   }
 
   @override
@@ -76,23 +85,26 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
     if (_hosting) {
       await svc.stopHosting();
     } else {
+      await _refreshIps();
       await svc.startHosting();
     }
     setState(() => _hosting = svc.isHosting);
   }
 
-  Future<void> _syncTo(String ip, int port) async {
+  Future<void> _syncTo(List<String> ips, int port) async {
     setState(() {
       _busy = true;
-      _status = 'Menyinkronkan dengan $ip...';
+      _status = 'Menyinkronkan 2 arah dengan ${ips.first}...';
     });
     try {
       final code = ref.read(deviceProfileProvider).pairingCode;
       final r = await ref
           .read(lanSyncServiceProvider)
-          .syncWith(ip: ip, port: port, code: code);
+          .syncWithAny(ips: ips, port: port, code: code);
       await _logHistory(r.peerName, r.peerRole, r.merged, 'wifi');
-      setState(() => _status = 'Sinkron dengan ${r.peerName}: ${r.merged.summary()}');
+      setState(
+        () => _status = 'Sinkron 2 arah dengan ${r.peerName}: ${r.merged.summary()}',
+      );
     } catch (e) {
       setState(() => _status = 'Gagal: $e');
     } finally {
@@ -156,7 +168,12 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
       await ref
           .read(deviceProfileProvider.notifier)
           .updateProfile(p.copyWith(pairingCode: parts[3]));
-      await _syncTo(parts[1], int.tryParse(parts[2]) ?? kSyncHttpPort);
+      final candidateIps = parts[1]
+          .split(',')
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+      await _syncTo(candidateIps, int.tryParse(parts[2]) ?? kSyncHttpPort);
     } else {
       setState(() => _status = 'QR tidak dikenali.');
     }
@@ -201,7 +218,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
     final profile = ref.watch(deviceProfileProvider);
     final db = ref.watch(appDatabaseProvider);
     final theme = Theme.of(context);
-    final qrData = 'rk|${_ip ?? ''}|$kSyncHttpPort|${profile.pairingCode}';
+    final qrData = 'rk|${_ips.join(',')}|$kSyncHttpPort|${profile.pairingCode}';
 
     return Scaffold(
       appBar: AppBar(title: const Text('Sinkron Suami & Istri')),
@@ -227,6 +244,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
           ),
           const SizedBox(height: 10),
           TextFormField(
+            key: ValueKey(profile.pairingCode),
             initialValue: profile.pairingCode,
             keyboardType: TextInputType.number,
             decoration: const InputDecoration(
@@ -292,7 +310,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                       title: Text('HP ${peer.name}'),
                       subtitle: Text('${peer.ip}:${peer.port}'),
                       trailing: FilledButton(
-                        onPressed: _busy ? null : () => _syncTo(peer.ip, peer.port),
+                        onPressed: _busy ? null : () => _syncTo([peer.ip], peer.port),
                         child: const Text('Sinkron'),
                       ),
                     ),
@@ -314,7 +332,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                       FilledButton(
                         onPressed: _busy || _ipCtrl.text.trim().isEmpty
                             ? null
-                            : () => _syncTo(_ipCtrl.text.trim(), kSyncHttpPort),
+                            : () => _syncTo([_ipCtrl.text.trim()], kSyncHttpPort),
                         child: const Text('Sinkron'),
                       ),
                     ],

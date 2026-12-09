@@ -100,6 +100,13 @@ class ChronologicalMergeEngine {
         inserted[t] = 0;
         updated[t] = 0;
         final rows = (tables[t] as List?) ?? const [];
+        if (rows.isEmpty) continue;
+
+        final infoRows = await db.customSelect('PRAGMA table_info($t)').get();
+        final validCols = infoRows
+            .map((r) => r.read<String>('name'))
+            .toSet();
+
         for (final raw in rows) {
           final row = (raw as Map).cast<String, Object?>();
           final id = row['id'] as String;
@@ -113,7 +120,8 @@ class ChronologicalMergeEngine {
               )
               .getSingleOrNull();
 
-          final cols = row.keys.toList();
+          final cols = row.keys.where(validCols.contains).toList();
+          if (cols.isEmpty) continue;
           final args = cols.map((c) => _variable(row[c])).toList();
           final colList = cols.join(', ');
           final qs = List.filled(cols.length, '?').join(', ');
@@ -135,6 +143,7 @@ class ChronologicalMergeEngine {
       }
     });
 
+    db.markTablesUpdated(db.allTables);
     return MergeResult(inserted, updated);
   }
 
