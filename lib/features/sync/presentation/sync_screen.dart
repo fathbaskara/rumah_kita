@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -15,6 +16,7 @@ import '../../../core/providers/app_providers.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../database/app_database.dart';
 import '../../assets/data/asset_repository.dart';
+import '../../finance/data/finance_repository.dart';
 import '../../vehicles/data/vehicle_repository.dart';
 import '../domain/chronological_merge_engine.dart';
 import '../services/lan_sync_service.dart';
@@ -36,7 +38,7 @@ final lanSyncServiceProvider = Provider<LanSyncService>((ref) {
       await ref.read(assetRepositoryProvider).reconcileAssetsAfterSync();
     },
   );
-  ref.onDispose(svc.stopHosting);
+  ref.onDispose(svc.dispose);
   return svc;
 });
 
@@ -54,6 +56,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
   String _status = '';
   List<DiscoveredPeer> _peers = const [];
   final _ipCtrl = TextEditingController();
+  StreamSubscription<String>? _eventSub;
 
   String? get _ip => _ips.isNotEmpty ? _ips.first : null;
 
@@ -65,7 +68,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
     svc.onHostSynced = (peerName, peerRole, merged) {
       _logHistory(peerName, peerRole, merged, 'wifi_host');
     };
-    svc.events.listen((e) {
+    _eventSub = svc.events.listen((e) {
       if (mounted) setState(() => _status = e);
     });
   }
@@ -77,6 +80,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
 
   @override
   void dispose() {
+    _eventSub?.cancel();
     _ipCtrl.dispose();
     super.dispose();
   }
@@ -237,11 +241,24 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
               ButtonSegment(value: 'Istri', label: Text('Istri'), icon: Icon(Icons.face_3)),
             ],
             selected: {profile.role},
-            onSelectionChanged: (s) => ref
-                .read(deviceProfileProvider.notifier)
-                .updateProfile(
-                  profile.copyWith(role: s.first, displayName: s.first),
-                ),
+            onSelectionChanged: (s) async {
+              final newRole = s.first;
+              await ref
+                  .read(deviceProfileProvider.notifier)
+                  .updateProfile(
+                    profile.copyWith(
+                      role: newRole,
+                      displayName: newRole,
+                      hasSelectedRole: true,
+                    ),
+                  );
+              await ref
+                  .read(financeRepositoryProvider)
+                  .reassignDeviceRecordsToRole(
+                    deviceId: profile.deviceId,
+                    newRole: newRole,
+                  );
+            },
           ),
           const SizedBox(height: 10),
           TextFormField(
@@ -286,6 +303,23 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                   if (_hosting && _ip != null) ...[
                     const SizedBox(height: 12),
                     QrImageView(data: qrData, size: 190),
+                  ] else if (_hosting && _ip == null) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      'IP Wi-Fi/Hotspot tidak terdeteksi. Aktifkan Wi-Fi atau Hotspot lalu ketuk Refresh IP.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: theme.colorScheme.error,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    OutlinedButton.icon(
+                      onPressed: _refreshIps,
+                      icon: const Icon(Icons.refresh, size: 18),
+                      label: const Text('Refresh IP'),
+                    ),
                   ],
                   const Divider(height: 28),
                   Wrap(

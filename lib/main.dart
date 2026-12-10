@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/providers/app_providers.dart';
 import 'features/assets/presentation/assets_opname_screen.dart';
+import 'features/finance/data/finance_repository.dart';
 import 'features/finance/presentation/finance_screen.dart';
 import 'features/prayer/presentation/prayer_screen.dart';
 import 'features/prayer/services/prayer_alarm_scheduler.dart';
@@ -63,6 +64,54 @@ class _HomeShellState extends ConsumerState<HomeShell>
     ref.read(hlcClockProvider).seedFromExisting(await db.findMaxHlc());
     await PrayerAlarmScheduler.registerDailyRollover();
     await _reschedule();
+    final profile = ref.read(deviceProfileProvider);
+    if (!profile.hasSelectedRole && mounted) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _showFirstLaunchRoleDialog();
+      });
+    }
+  }
+
+  Future<void> _showFirstLaunchRoleDialog() async {
+    final profile = ref.read(deviceProfileProvider);
+    final chosen = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Selamat Datang di RumahKita'),
+        content: const Text(
+          'HP ini digunakan oleh siapa? Pilihan ini menentukan label catatan Suami / Istri saat sinkronisasi 2 arah.',
+        ),
+        actions: [
+          FilledButton.tonalIcon(
+            onPressed: () => Navigator.pop(ctx, 'Suami'),
+            icon: const Icon(Icons.face),
+            label: const Text('HP Suami'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.pop(ctx, 'Istri'),
+            icon: const Icon(Icons.face_3),
+            label: const Text('HP Istri'),
+          ),
+        ],
+      ),
+    );
+    if (chosen == null) return;
+    await ref
+        .read(deviceProfileProvider.notifier)
+        .updateProfile(
+          profile.copyWith(
+            role: chosen,
+            displayName: chosen,
+            hasSelectedRole: true,
+          ),
+        );
+    await ref
+        .read(financeRepositoryProvider)
+        .reassignDeviceRecordsToRole(
+          deviceId: profile.deviceId,
+          newRole: chosen,
+        );
   }
 
   Future<void> _reschedule() => PrayerAlarmScheduler.rescheduleAll(
@@ -83,12 +132,12 @@ class _HomeShellState extends ConsumerState<HomeShell>
 
   @override
   Widget build(BuildContext context) {
-    const pages = [
-      FinanceScreen(),
-      AssetsOpnameScreen(),
-      VehiclesScreen(),
-      PrayerScreen(),
-      SyncScreen(),
+    final pages = [
+      const FinanceScreen(),
+      const AssetsOpnameScreen(),
+      const VehiclesScreen(),
+      PrayerScreen(isActive: _index == 3),
+      const SyncScreen(),
     ];
     return Scaffold(
       body: IndexedStack(index: _index, children: pages),

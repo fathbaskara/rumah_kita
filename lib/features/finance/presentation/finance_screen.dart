@@ -47,16 +47,28 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 12),
-            child: Chip(
+            child: ActionChip(
               avatar: Icon(
                 profile.role == 'Istri' ? Icons.face_3 : Icons.face,
                 size: 18,
               ),
-              label: Text(
-                profile.displayName,
-                style: const TextStyle(fontSize: 12),
+              label: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    profile.displayName,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  const Icon(Icons.edit_outlined, size: 13),
+                ],
               ),
+              tooltip: 'Ganti Profil HP Ini (Suami / Istri)',
               visualDensity: VisualDensity.compact,
+              onPressed: () => _showProfileSwitcherDialog(context, repo),
             ),
           ),
         ],
@@ -605,6 +617,97 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
             label: const Text('Catat Keuangan'),
           );
         },
+      ),
+    );
+  }
+
+  Future<void> _showProfileSwitcherDialog(
+    BuildContext context,
+    FinanceRepository repo,
+  ) async {
+    final profile = ref.read(deviceProfileProvider);
+    var selectedRole = profile.role;
+    var migrateExisting = true;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Profil Pengguna HP Ini'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Pilih apakah HP ini milik Suami atau Istri agar catatan terpisah rapi di tab Suami & Istri saat sinkronisasi.',
+                style: TextStyle(fontSize: 12.5),
+              ),
+              const SizedBox(height: 12),
+              SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(
+                    value: 'Suami',
+                    label: Text('Suami'),
+                    icon: Icon(Icons.face),
+                  ),
+                  ButtonSegment(
+                    value: 'Istri',
+                    label: Text('Istri'),
+                    icon: Icon(Icons.face_3),
+                  ),
+                ],
+                selected: {selectedRole},
+                onSelectionChanged: (s) =>
+                    setLocal(() => selectedRole = s.first),
+              ),
+              const SizedBox(height: 10),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: migrateExisting,
+                onChanged: (v) =>
+                    setLocal(() => migrateExisting = v ?? true),
+                title: const Text(
+                  'Pindahkan catatan lama dari HP ini ke profil baru',
+                  style: TextStyle(fontSize: 12.5),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                await ref
+                    .read(deviceProfileProvider.notifier)
+                    .updateProfile(
+                      profile.copyWith(
+                        role: selectedRole,
+                        displayName: selectedRole,
+                        hasSelectedRole: true,
+                      ),
+                    );
+                if (migrateExisting) {
+                  await repo.reassignDeviceRecordsToRole(
+                    deviceId: profile.deviceId,
+                    newRole: selectedRole,
+                  );
+                }
+                if (ctx.mounted) {
+                  Navigator.pop(ctx);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Profil HP ini diubah menjadi $selectedRole.'),
+                    ),
+                  );
+                }
+              },
+              child: const Text('Simpan'),
+            ),
+          ],
+        ),
       ),
     );
   }

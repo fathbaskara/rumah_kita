@@ -11,6 +11,7 @@ class DeviceProfile {
   final double longitude;
   final String prayerMethod; // 'kemenag' | 'singapore' | 'mwl' | 'umm_al_qura' | 'isna'
   final int ihtiyathMinutes;
+  final bool hasSelectedRole;
 
   const DeviceProfile({
     required this.deviceId,
@@ -22,6 +23,7 @@ class DeviceProfile {
     required this.longitude,
     required this.prayerMethod,
     required this.ihtiyathMinutes,
+    this.hasSelectedRole = false,
   });
 
   DeviceProfile copyWith({
@@ -34,6 +36,7 @@ class DeviceProfile {
     double? longitude,
     String? prayerMethod,
     int? ihtiyathMinutes,
+    bool? hasSelectedRole,
   }) {
     return DeviceProfile(
       deviceId: deviceId ?? this.deviceId,
@@ -45,6 +48,7 @@ class DeviceProfile {
       longitude: longitude ?? this.longitude,
       prayerMethod: prayerMethod ?? this.prayerMethod,
       ihtiyathMinutes: ihtiyathMinutes ?? this.ihtiyathMinutes,
+      hasSelectedRole: hasSelectedRole ?? this.hasSelectedRole,
     );
   }
 }
@@ -59,6 +63,7 @@ class DeviceProfileStore {
   static const _kLng = 'rk_prayer_lng';
   static const _kPrayerMethod = 'rk_prayer_method';
   static const _kIhtiyath = 'rk_prayer_ihtiyath';
+  static const _kHasSelectedRole = 'rk_has_selected_role';
 
   final SharedPreferences _prefs;
 
@@ -78,6 +83,7 @@ class DeviceProfileStore {
     final lng = _prefs.getDouble(_kLng) ?? 106.8456;
     final method = _prefs.getString(_kPrayerMethod) ?? 'kemenag';
     final ihtiyath = _prefs.getInt(_kIhtiyath) ?? 2;
+    final hasSelectedRole = _prefs.getBool(_kHasSelectedRole) ?? false;
 
     return DeviceProfile(
       deviceId: deviceId,
@@ -89,6 +95,7 @@ class DeviceProfileStore {
       longitude: lng,
       prayerMethod: method,
       ihtiyathMinutes: ihtiyath,
+      hasSelectedRole: hasSelectedRole,
     );
   }
 
@@ -102,6 +109,7 @@ class DeviceProfileStore {
     await _prefs.setDouble(_kLng, profile.longitude);
     await _prefs.setString(_kPrayerMethod, profile.prayerMethod);
     await _prefs.setInt(_kIhtiyath, profile.ihtiyathMinutes);
+    await _prefs.setBool(_kHasSelectedRole, profile.hasSelectedRole);
     return profile;
   }
 }

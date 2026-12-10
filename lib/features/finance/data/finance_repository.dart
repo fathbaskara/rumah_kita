@@ -298,8 +298,6 @@ class FinanceRepository {
           linkedSourceId: Value(linkedSourceId),
           updatedAt: Value(nowMs),
           hlc: Value(hlc),
-          authorId: Value(profile.deviceId),
-          authorName: Value(profile.displayName),
           isDeleted: const Value(false),
         ),
       );
@@ -585,6 +583,47 @@ class FinanceRepository {
         ),
       );
     });
+  }
+
+  /// Reassigns all locally authored records (matching `deviceId`) to `newRole`
+  /// and bumps their HLC so the corrected ownership syncs to the partner phone.
+  Future<void> reassignDeviceRecordsToRole({
+    required String deviceId,
+    required String newRole,
+  }) async {
+    const tables = [
+      'transactions',
+      'assets',
+      'stock_opname_sessions',
+      'stock_opname_items',
+      'vehicles',
+      'vehicle_logs',
+      'vehicle_trips',
+      'installment_plans',
+      'installment_payments',
+    ];
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    await _db.transaction(() async {
+      for (final tbl in tables) {
+        final rows = await _db
+            .customSelect(
+              'SELECT id FROM $tbl WHERE author_id = ? AND author_name != ?',
+              variables: [
+                Variable.withString(deviceId),
+                Variable.withString(newRole),
+              ],
+            )
+            .get();
+        for (final r in rows) {
+          final id = r.read<String>('id');
+          await _db.customStatement(
+            'UPDATE $tbl SET author_name = ?, updated_at = ?, hlc = ? WHERE id = ?',
+            [newRole, nowMs, _hlc.now(), id],
+          );
+        }
+      }
+    });
+    _db.markTablesUpdated(_db.allTables);
   }
 }
 

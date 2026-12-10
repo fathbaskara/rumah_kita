@@ -346,4 +346,69 @@ Berikut hasil konversi data Anda:
     expect((await b.db.select(b.db.transactions).get()).length, 1);
     expect((await b.db.select(b.db.assets).get()).length, 1);
   });
+
+  test('Gabungan/Suami/Istri tabs separate records & role reassignment syncs', () async {
+    final suami = Phone('hpsuami', 'Suami');
+    // Simulate wife phone initially defaulting to 'Suami' before switching to 'Istri'
+    final istri = Phone('hpistri', 'Suami');
+
+    await suami.finance.saveTransaction(
+      type: 'expense',
+      amountIdr: 50000,
+      category: 'BBM Kendaraan',
+      walletId: 'wallet-default-tunai',
+      transactionDate: DateTime(2026, 12, 10, 8),
+    );
+    await istri.finance.saveTransaction(
+      type: 'expense',
+      amountIdr: 120000,
+      category: 'Belanja Dapur & Makan',
+      walletId: 'wallet-default-tunai',
+      transactionDate: DateTime(2026, 12, 10, 9),
+    );
+
+    // Wife switches her device profile to Istri and reassigns her device's records
+    await istri.finance.reassignDeviceRecordsToRole(
+      deviceId: istri.profile.deviceId,
+      newRole: 'Istri',
+    );
+
+    // 2-way sync
+    await suami.engine.applyPayload(await istri.export());
+    await istri.engine.applyPayload(await suami.export());
+
+    final gabungan = await suami.finance
+        .watchTransactionsForMonth(year: 2026, month: 12, roleOrAuthorFilter: 'Semua')
+        .first;
+    final onlySuami = await suami.finance
+        .watchTransactionsForMonth(year: 2026, month: 12, roleOrAuthorFilter: 'Suami')
+        .first;
+    final onlyIstri = await suami.finance
+        .watchTransactionsForMonth(year: 2026, month: 12, roleOrAuthorFilter: 'Istri')
+        .first;
+
+    expect(gabungan.length, 2);
+    expect(onlySuami.length, 1);
+    expect(onlySuami.first.amountIdr, 50000);
+    expect(onlyIstri.length, 1);
+    expect(onlyIstri.first.amountIdr, 120000);
+
+    // Editing wife's transaction on husband's phone preserves 'Istri' ownership
+    final istriTx = onlyIstri.first;
+    await suami.finance.saveTransaction(
+      id: istriTx.id,
+      type: istriTx.type,
+      amountIdr: 125000,
+      category: istriTx.category,
+      walletId: istriTx.walletId,
+      transactionDate: DateTime.fromMillisecondsSinceEpoch(istriTx.transactionDate),
+      note: 'Koreksi nominal',
+    );
+    final updatedIstri = await suami.finance
+        .watchTransactionsForMonth(year: 2026, month: 12, roleOrAuthorFilter: 'Istri')
+        .first;
+    expect(updatedIstri.length, 1);
+    expect(updatedIstri.first.amountIdr, 125000);
+    expect(updatedIstri.first.authorName, 'Istri');
+  });
 }

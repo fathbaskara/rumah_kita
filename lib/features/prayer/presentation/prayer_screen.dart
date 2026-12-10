@@ -13,7 +13,9 @@ import '../domain/offline_prayer_calculator.dart';
 import '../services/prayer_alarm_scheduler.dart';
 
 class PrayerScreen extends ConsumerStatefulWidget {
-  const PrayerScreen({super.key});
+  final bool isActive;
+
+  const PrayerScreen({super.key, this.isActive = true});
 
   @override
   ConsumerState<PrayerScreen> createState() => _PrayerScreenState();
@@ -27,8 +29,16 @@ class _PrayerScreenState extends ConsumerState<PrayerScreen> {
   void initState() {
     super.initState();
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() => _now = DateTime.now());
+      if (mounted && widget.isActive) setState(() => _now = DateTime.now());
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant PrayerScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.isActive && widget.isActive) {
+      setState(() => _now = DateTime.now());
+    }
   }
 
   @override

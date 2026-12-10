@@ -145,6 +145,13 @@ class LanSyncService {
     _beacon = null;
   }
 
+  Future<void> dispose() async {
+    await stopHosting();
+    if (!_events.isClosed) {
+      await _events.close();
+    }
+  }
+
   Future<void> _handle(HttpRequest req) async {
     try {
       if (req.method != 'POST' || req.uri.path != '/sync') {
