@@ -1,6 +1,8 @@
 import 'package:drift/drift.dart' show OrderingTerm;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rumah_kita/core/sync/hlc_clock.dart';
+import 'package:rumah_kita/core/utils/formatters.dart';
 import 'package:rumah_kita/database/app_database.dart';
 import 'package:rumah_kita/features/finance/data/finance_repository.dart';
 import 'package:rumah_kita/features/prayer/domain/offline_prayer_calculator.dart';
@@ -410,5 +412,166 @@ Berikut hasil konversi data Anda:
     expect(updatedIstri.length, 1);
     expect(updatedIstri.first.amountIdr, 125000);
     expect(updatedIstri.first.authorName, 'Istri');
+  });
+
+  test('initialOdometerKm edit & backdated logs recalculate km/L and currentOdometerKm by date', () async {
+    final a = Phone('hpsuami', 'Suami');
+    final vid = await a.vehicles.saveVehicle(
+      name: 'Vario',
+      vehicleType: 'bike',
+      plateNumber: 'B9999',
+      brandModel: 'Honda',
+      year: 2024,
+      initialOdometerKm: 10000,
+      currentOdometerKm: 10000,
+    );
+
+    // 1st fuel fill-up at 10200 km (5 L) -> uses initialOdometerKm 10000 => 40.0 km/L
+    final f1 = await a.vehicles.saveVehicleLog(
+      vehicleId: vid,
+      logType: 'fuel',
+      componentPoint: 'fuel',
+      serviceDate: DateTime(2026, 12, 10),
+      odometerKm: 10200,
+      fuelLitres: 5.0,
+      totalCostIdr: 50000,
+    );
+    var log1 = await (a.db.select(a.db.vehicleLogs)..where((l) => l.id.equals(f1))).getSingle();
+    expect(log1.calculatedKmPerLitre, closeTo(40.0, 0.001));
+
+    // Edit initialOdometerKm from 10000 -> 10050 => (10200 - 10050) / 5 = 30.0 km/L
+    await a.vehicles.saveVehicle(
+      id: vid,
+      name: 'Vario',
+      vehicleType: 'bike',
+      plateNumber: 'B9999',
+      brandModel: 'Honda',
+      year: 2024,
+      initialOdometerKm: 10050,
+      currentOdometerKm: 10050,
+    );
+    log1 = await (a.db.select(a.db.vehicleLogs)..where((l) => l.id.equals(f1))).getSingle();
+    expect(log1.calculatedKmPerLitre, closeTo(30.0, 0.001));
+    var v = await (a.db.select(a.db.vehicles)..where((x) => x.id.equals(vid))).getSingle();
+    expect(v.currentOdometerKm, 10200);
+
+    // Add backdated fuel log on Dec 5 at 10150 km (2.5 L)
+    // Chronological order: initial(10050) -> Dec5(10150: +100km/2.5L = 40.0) -> Dec10(10200: +50km/5L = 10.0)
+    // currentOdometerKm must remain 10200 (from latest date Dec 10)
+    final fBack = await a.vehicles.saveVehicleLog(
+      vehicleId: vid,
+      logType: 'fuel',
+      componentPoint: 'fuel',
+      serviceDate: DateTime(2026, 12, 5),
+      odometerKm: 10150,
+      fuelLitres: 2.5,
+      totalCostIdr: 25000,
+    );
+    final logBack = await (a.db.select(a.db.vehicleLogs)..where((l) => l.id.equals(fBack))).getSingle();
+    log1 = await (a.db.select(a.db.vehicleLogs)..where((l) => l.id.equals(f1))).getSingle();
+    v = await (a.db.select(a.db.vehicles)..where((x) => x.id.equals(vid))).getSingle();
+    expect(logBack.calculatedKmPerLitre, closeTo(40.0, 0.001));
+    expect(log1.calculatedKmPerLitre, closeTo(10.0, 0.001));
+    expect(v.currentOdometerKm, 10200);
+
+    // Delete Dec 10 log -> currentOdometerKm drops to 10150 (latest remaining date Dec 5)
+    await a.vehicles.softDeleteVehicleLog(f1);
+    v = await (a.db.select(a.db.vehicles)..where((x) => x.id.equals(vid))).getSingle();
+    expect(v.currentOdometerKm, 10150);
+  });
+
+  test('IDR formatter, wallet pocket protection, manual recon & re-tag sync', () async {
+    // 1. Live IDR currency formatter
+    final formatter = IdrCurrencyInputFormatter();
+    final formatted = formatter.formatEditUpdate(
+      TextEditingValue.empty,
+      const TextEditingValue(text: '1500000'),
+    );
+    expect(formatted.text, '1.500.000');
+
+    // 2. Pocket protection: Suami cannot use Istri wallet, can use Suami & Bersama
+    final suami = Phone('hpsuami', 'Suami');
+    final istri = Phone('hpistri', 'Istri');
+    final allWallets = await suami.finance.watchActiveWallets().first;
+    final suamiW = allWallets.firstWhere((w) => w.id == 'wallet-default-suami');
+    final istriW = allWallets.firstWhere((w) => w.id == 'wallet-default-istri');
+    final sharedW = allWallets.firstWhere((w) => w.id == 'wallet-default-tunai');
+
+    expect(FinanceRepository.canUseWallet(suamiW, 'Suami'), true);
+    expect(FinanceRepository.canUseWallet(sharedW, 'Suami'), true);
+    expect(FinanceRepository.canUseWallet(istriW, 'Suami'), false);
+    expect(FinanceRepository.canUseWallet(suamiW, 'Istri'), false);
+    expect(FinanceRepository.canUseWallet(istriW, 'Istri'), true);
+
+    // 3. Manual balance reconciliation (+250,000) and sync to partner
+    await suami.finance.saveTransaction(
+      type: 'income',
+      amountIdr: 1000000,
+      category: 'Gaji Utama',
+      walletId: 'wallet-default-suami',
+      transactionDate: DateTime(2026, 12, 11, 8),
+    );
+    var walletsWithBal = await suami.finance.watchWalletsWithBalances().first;
+    var suamiWb = walletsWithBal.firstWhere((w) => w.wallet.id == 'wallet-default-suami');
+    expect(suamiWb.currentBalanceIdr, 1000000);
+
+    final adjusted = await suami.finance.reconcileWalletBalance(
+      walletWithBalance: suamiWb,
+      actualBalanceIdr: 1250000,
+      note: 'Selisih bunga bank',
+    );
+    expect(adjusted, true);
+    walletsWithBal = await suami.finance.watchWalletsWithBalances().first;
+    suamiWb = walletsWithBal.firstWhere((w) => w.wallet.id == 'wallet-default-suami');
+    expect(suamiWb.currentBalanceIdr, 1250000);
+
+    // 4. Manual re-tag mislabeled transaction ('Suami' -> 'Istri') & sync 2-way
+    final mislabeledId = await suami.finance.saveTransaction(
+      type: 'expense',
+      amountIdr: 75000,
+      category: 'Belanja Dapur & Makan',
+      walletId: 'wallet-default-tunai',
+      transactionDate: DateTime(2026, 12, 11, 9),
+    );
+    await suami.finance.manualRetagTransactionOwner(
+      txId: mislabeledId,
+      newOwnerRole: 'Istri',
+    );
+    await istri.engine.applyPayload(await suami.export());
+
+    final istriTab = await istri.finance
+        .watchTransactionsForMonth(year: 2026, month: 12, roleOrAuthorFilter: 'Istri')
+        .first;
+    expect(istriTab.any((t) => t.id == mislabeledId), true);
+  });
+
+  test('UPDATE merge preserves new v4 columns when receiving partial older-version payload', () async {
+    final v4Phone = Phone('hpsuami', 'Suami');
+    final futureHlc = '999999999999999-0001-hpistri';
+
+    // Simulate older-version payload updating wallet-default-suami without owner_role
+    await v4Phone.engine.applyPayload({
+      'app': 'rumah_kita',
+      'version': 1,
+      'deviceId': 'hpistri',
+      'name': 'Istri',
+      'role': 'Istri',
+      'tables': {
+        'wallets': [
+          {
+            'id': 'wallet-default-suami',
+            'name': 'Rekening Suami Updated',
+            'hlc': futureHlc,
+            'updated_at': 1765460000000,
+          },
+        ],
+      },
+    });
+
+    final wallet = await (v4Phone.db.select(v4Phone.db.wallets)
+          ..where((w) => w.id.equals('wallet-default-suami')))
+        .getSingle();
+    expect(wallet.name, 'Rekening Suami Updated');
+    expect(wallet.ownerRole, 'Suami');
   });
 }

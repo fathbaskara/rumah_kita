@@ -133,11 +133,19 @@ class ChronologicalMergeEngine {
             );
             inserted[t] = inserted[t]! + 1;
           } else if (incomingHlc.compareTo(local.read<String>('hlc')) > 0) {
-            await db.customStatement(
-              'INSERT OR REPLACE INTO $t ($colList) VALUES ($qs)',
-              args.map((v) => v.value).toList(),
-            );
-            updated[t] = updated[t]! + 1;
+            final updateCols = cols.where((c) => c != 'id').toList();
+            if (updateCols.isNotEmpty) {
+              final setClause = updateCols.map((c) => '$c = ?').join(', ');
+              final updateArgs = [
+                ...updateCols.map((c) => _variable(row[c]).value),
+                id,
+              ];
+              await db.customStatement(
+                'UPDATE $t SET $setClause WHERE id = ?',
+                updateArgs,
+              );
+              updated[t] = updated[t]! + 1;
+            }
           }
         }
       }

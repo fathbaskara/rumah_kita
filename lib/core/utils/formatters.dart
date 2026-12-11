@@ -1,9 +1,39 @@
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+
+class IdrCurrencyInputFormatter extends TextInputFormatter {
+  static final NumberFormat _idrNumber = NumberFormat.decimalPattern('id_ID');
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final digits = newValue.text.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digits.isEmpty) {
+      return const TextEditingValue(
+        text: '',
+        selection: TextSelection.collapsed(offset: 0),
+      );
+    }
+    final parsed = int.tryParse(digits) ?? 0;
+    final formatted = _idrNumber.format(parsed);
+    return TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: formatted.length),
+    );
+  }
+}
 
 class IdFormatters {
   static final NumberFormat _idrNumber = NumberFormat.decimalPattern('id_ID');
   static final NumberFormat _decimalOne = NumberFormat('#,##0.0', 'id_ID');
   static final NumberFormat _decimalTwo = NumberFormat('#,##0.##', 'id_ID');
+
+  static String digitsOnlyFormatted(int amount) {
+    if (amount <= 0) return '';
+    return _idrNumber.format(amount);
+  }
 
   static String rupiah(int amount, {bool showSign = false}) {
     final absFormatted = 'Rp ${_idrNumber.format(amount.abs())}';

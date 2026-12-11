@@ -62,6 +62,18 @@ class $WalletsTable extends Wallets with TableInfo<$WalletsTable, Wallet> {
     requiredDuringInsert: false,
     defaultValue: const Constant('#0F766E'),
   );
+  static const VerificationMeta _ownerRoleMeta = const VerificationMeta(
+    'ownerRole',
+  );
+  @override
+  late final GeneratedColumn<String> ownerRole = GeneratedColumn<String>(
+    'owner_role',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('Bersama'),
+  );
   static const VerificationMeta _creditLimitIdrMeta = const VerificationMeta(
     'creditLimitIdr',
   );
@@ -169,6 +181,7 @@ class $WalletsTable extends Wallets with TableInfo<$WalletsTable, Wallet> {
     walletType,
     initialBalanceIdr,
     colorHex,
+    ownerRole,
     creditLimitIdr,
     statementDay,
     dueDay,
@@ -223,6 +236,12 @@ class $WalletsTable extends Wallets with TableInfo<$WalletsTable, Wallet> {
       context.handle(
         _colorHexMeta,
         colorHex.isAcceptableOrUnknown(data['color_hex']!, _colorHexMeta),
+      );
+    }
+    if (data.containsKey('owner_role')) {
+      context.handle(
+        _ownerRoleMeta,
+        ownerRole.isAcceptableOrUnknown(data['owner_role']!, _ownerRoleMeta),
       );
     }
     if (data.containsKey('credit_limit_idr')) {
@@ -324,6 +343,10 @@ class $WalletsTable extends Wallets with TableInfo<$WalletsTable, Wallet> {
         DriftSqlType.string,
         data['${effectivePrefix}color_hex'],
       )!,
+      ownerRole: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner_role'],
+      )!,
       creditLimitIdr: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}credit_limit_idr'],
@@ -375,6 +398,7 @@ class Wallet extends DataClass implements Insertable<Wallet> {
   final String walletType;
   final int initialBalanceIdr;
   final String colorHex;
+  final String ownerRole;
   final int creditLimitIdr;
   final int? statementDay;
   final int? dueDay;
@@ -390,6 +414,7 @@ class Wallet extends DataClass implements Insertable<Wallet> {
     required this.walletType,
     required this.initialBalanceIdr,
     required this.colorHex,
+    required this.ownerRole,
     required this.creditLimitIdr,
     this.statementDay,
     this.dueDay,
@@ -408,6 +433,7 @@ class Wallet extends DataClass implements Insertable<Wallet> {
     map['wallet_type'] = Variable<String>(walletType);
     map['initial_balance_idr'] = Variable<int>(initialBalanceIdr);
     map['color_hex'] = Variable<String>(colorHex);
+    map['owner_role'] = Variable<String>(ownerRole);
     map['credit_limit_idr'] = Variable<int>(creditLimitIdr);
     if (!nullToAbsent || statementDay != null) {
       map['statement_day'] = Variable<int>(statementDay);
@@ -431,6 +457,7 @@ class Wallet extends DataClass implements Insertable<Wallet> {
       walletType: Value(walletType),
       initialBalanceIdr: Value(initialBalanceIdr),
       colorHex: Value(colorHex),
+      ownerRole: Value(ownerRole),
       creditLimitIdr: Value(creditLimitIdr),
       statementDay: statementDay == null && nullToAbsent
           ? const Value.absent()
@@ -458,6 +485,7 @@ class Wallet extends DataClass implements Insertable<Wallet> {
       walletType: serializer.fromJson<String>(json['walletType']),
       initialBalanceIdr: serializer.fromJson<int>(json['initialBalanceIdr']),
       colorHex: serializer.fromJson<String>(json['colorHex']),
+      ownerRole: serializer.fromJson<String>(json['ownerRole']),
       creditLimitIdr: serializer.fromJson<int>(json['creditLimitIdr']),
       statementDay: serializer.fromJson<int?>(json['statementDay']),
       dueDay: serializer.fromJson<int?>(json['dueDay']),
@@ -478,6 +506,7 @@ class Wallet extends DataClass implements Insertable<Wallet> {
       'walletType': serializer.toJson<String>(walletType),
       'initialBalanceIdr': serializer.toJson<int>(initialBalanceIdr),
       'colorHex': serializer.toJson<String>(colorHex),
+      'ownerRole': serializer.toJson<String>(ownerRole),
       'creditLimitIdr': serializer.toJson<int>(creditLimitIdr),
       'statementDay': serializer.toJson<int?>(statementDay),
       'dueDay': serializer.toJson<int?>(dueDay),
@@ -496,6 +525,7 @@ class Wallet extends DataClass implements Insertable<Wallet> {
     String? walletType,
     int? initialBalanceIdr,
     String? colorHex,
+    String? ownerRole,
     int? creditLimitIdr,
     Value<int?> statementDay = const Value.absent(),
     Value<int?> dueDay = const Value.absent(),
@@ -511,6 +541,7 @@ class Wallet extends DataClass implements Insertable<Wallet> {
     walletType: walletType ?? this.walletType,
     initialBalanceIdr: initialBalanceIdr ?? this.initialBalanceIdr,
     colorHex: colorHex ?? this.colorHex,
+    ownerRole: ownerRole ?? this.ownerRole,
     creditLimitIdr: creditLimitIdr ?? this.creditLimitIdr,
     statementDay: statementDay.present ? statementDay.value : this.statementDay,
     dueDay: dueDay.present ? dueDay.value : this.dueDay,
@@ -532,6 +563,7 @@ class Wallet extends DataClass implements Insertable<Wallet> {
           ? data.initialBalanceIdr.value
           : this.initialBalanceIdr,
       colorHex: data.colorHex.present ? data.colorHex.value : this.colorHex,
+      ownerRole: data.ownerRole.present ? data.ownerRole.value : this.ownerRole,
       creditLimitIdr: data.creditLimitIdr.present
           ? data.creditLimitIdr.value
           : this.creditLimitIdr,
@@ -558,6 +590,7 @@ class Wallet extends DataClass implements Insertable<Wallet> {
           ..write('walletType: $walletType, ')
           ..write('initialBalanceIdr: $initialBalanceIdr, ')
           ..write('colorHex: $colorHex, ')
+          ..write('ownerRole: $ownerRole, ')
           ..write('creditLimitIdr: $creditLimitIdr, ')
           ..write('statementDay: $statementDay, ')
           ..write('dueDay: $dueDay, ')
@@ -578,6 +611,7 @@ class Wallet extends DataClass implements Insertable<Wallet> {
     walletType,
     initialBalanceIdr,
     colorHex,
+    ownerRole,
     creditLimitIdr,
     statementDay,
     dueDay,
@@ -597,6 +631,7 @@ class Wallet extends DataClass implements Insertable<Wallet> {
           other.walletType == this.walletType &&
           other.initialBalanceIdr == this.initialBalanceIdr &&
           other.colorHex == this.colorHex &&
+          other.ownerRole == this.ownerRole &&
           other.creditLimitIdr == this.creditLimitIdr &&
           other.statementDay == this.statementDay &&
           other.dueDay == this.dueDay &&
@@ -614,6 +649,7 @@ class WalletsCompanion extends UpdateCompanion<Wallet> {
   final Value<String> walletType;
   final Value<int> initialBalanceIdr;
   final Value<String> colorHex;
+  final Value<String> ownerRole;
   final Value<int> creditLimitIdr;
   final Value<int?> statementDay;
   final Value<int?> dueDay;
@@ -630,6 +666,7 @@ class WalletsCompanion extends UpdateCompanion<Wallet> {
     this.walletType = const Value.absent(),
     this.initialBalanceIdr = const Value.absent(),
     this.colorHex = const Value.absent(),
+    this.ownerRole = const Value.absent(),
     this.creditLimitIdr = const Value.absent(),
     this.statementDay = const Value.absent(),
     this.dueDay = const Value.absent(),
@@ -647,6 +684,7 @@ class WalletsCompanion extends UpdateCompanion<Wallet> {
     this.walletType = const Value.absent(),
     this.initialBalanceIdr = const Value.absent(),
     this.colorHex = const Value.absent(),
+    this.ownerRole = const Value.absent(),
     this.creditLimitIdr = const Value.absent(),
     this.statementDay = const Value.absent(),
     this.dueDay = const Value.absent(),
@@ -670,6 +708,7 @@ class WalletsCompanion extends UpdateCompanion<Wallet> {
     Expression<String>? walletType,
     Expression<int>? initialBalanceIdr,
     Expression<String>? colorHex,
+    Expression<String>? ownerRole,
     Expression<int>? creditLimitIdr,
     Expression<int>? statementDay,
     Expression<int>? dueDay,
@@ -687,6 +726,7 @@ class WalletsCompanion extends UpdateCompanion<Wallet> {
       if (walletType != null) 'wallet_type': walletType,
       if (initialBalanceIdr != null) 'initial_balance_idr': initialBalanceIdr,
       if (colorHex != null) 'color_hex': colorHex,
+      if (ownerRole != null) 'owner_role': ownerRole,
       if (creditLimitIdr != null) 'credit_limit_idr': creditLimitIdr,
       if (statementDay != null) 'statement_day': statementDay,
       if (dueDay != null) 'due_day': dueDay,
@@ -706,6 +746,7 @@ class WalletsCompanion extends UpdateCompanion<Wallet> {
     Value<String>? walletType,
     Value<int>? initialBalanceIdr,
     Value<String>? colorHex,
+    Value<String>? ownerRole,
     Value<int>? creditLimitIdr,
     Value<int?>? statementDay,
     Value<int?>? dueDay,
@@ -723,6 +764,7 @@ class WalletsCompanion extends UpdateCompanion<Wallet> {
       walletType: walletType ?? this.walletType,
       initialBalanceIdr: initialBalanceIdr ?? this.initialBalanceIdr,
       colorHex: colorHex ?? this.colorHex,
+      ownerRole: ownerRole ?? this.ownerRole,
       creditLimitIdr: creditLimitIdr ?? this.creditLimitIdr,
       statementDay: statementDay ?? this.statementDay,
       dueDay: dueDay ?? this.dueDay,
@@ -753,6 +795,9 @@ class WalletsCompanion extends UpdateCompanion<Wallet> {
     }
     if (colorHex.present) {
       map['color_hex'] = Variable<String>(colorHex.value);
+    }
+    if (ownerRole.present) {
+      map['owner_role'] = Variable<String>(ownerRole.value);
     }
     if (creditLimitIdr.present) {
       map['credit_limit_idr'] = Variable<int>(creditLimitIdr.value);
@@ -795,6 +840,7 @@ class WalletsCompanion extends UpdateCompanion<Wallet> {
           ..write('walletType: $walletType, ')
           ..write('initialBalanceIdr: $initialBalanceIdr, ')
           ..write('colorHex: $colorHex, ')
+          ..write('ownerRole: $ownerRole, ')
           ..write('creditLimitIdr: $creditLimitIdr, ')
           ..write('statementDay: $statementDay, ')
           ..write('dueDay: $dueDay, ')
@@ -4255,6 +4301,18 @@ class $VehiclesTable extends Vehicles with TableInfo<$VehiclesTable, Vehicle> {
     requiredDuringInsert: false,
     defaultValue: const Constant(2024),
   );
+  static const VerificationMeta _initialOdometerKmMeta = const VerificationMeta(
+    'initialOdometerKm',
+  );
+  @override
+  late final GeneratedColumn<int> initialOdometerKm = GeneratedColumn<int>(
+    'initial_odometer_km',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   static const VerificationMeta _currentOdometerKmMeta = const VerificationMeta(
     'currentOdometerKm',
   );
@@ -4386,6 +4444,7 @@ class $VehiclesTable extends Vehicles with TableInfo<$VehiclesTable, Vehicle> {
     plateNumber,
     brandModel,
     year,
+    initialOdometerKm,
     currentOdometerKm,
     annualTaxDueDate,
     fiveYearTaxDueDate,
@@ -4457,6 +4516,15 @@ class $VehiclesTable extends Vehicles with TableInfo<$VehiclesTable, Vehicle> {
       context.handle(
         _yearMeta,
         year.isAcceptableOrUnknown(data['year']!, _yearMeta),
+      );
+    }
+    if (data.containsKey('initial_odometer_km')) {
+      context.handle(
+        _initialOdometerKmMeta,
+        initialOdometerKm.isAcceptableOrUnknown(
+          data['initial_odometer_km']!,
+          _initialOdometerKmMeta,
+        ),
       );
     }
     if (data.containsKey('current_odometer_km')) {
@@ -4580,6 +4648,10 @@ class $VehiclesTable extends Vehicles with TableInfo<$VehiclesTable, Vehicle> {
         DriftSqlType.int,
         data['${effectivePrefix}year'],
       )!,
+      initialOdometerKm: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}initial_odometer_km'],
+      )!,
       currentOdometerKm: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}current_odometer_km'],
@@ -4640,6 +4712,7 @@ class Vehicle extends DataClass implements Insertable<Vehicle> {
   final String plateNumber;
   final String brandModel;
   final int year;
+  final int initialOdometerKm;
   final int currentOdometerKm;
   final int? annualTaxDueDate;
   final int? fiveYearTaxDueDate;
@@ -4658,6 +4731,7 @@ class Vehicle extends DataClass implements Insertable<Vehicle> {
     required this.plateNumber,
     required this.brandModel,
     required this.year,
+    required this.initialOdometerKm,
     required this.currentOdometerKm,
     this.annualTaxDueDate,
     this.fiveYearTaxDueDate,
@@ -4679,6 +4753,7 @@ class Vehicle extends DataClass implements Insertable<Vehicle> {
     map['plate_number'] = Variable<String>(plateNumber);
     map['brand_model'] = Variable<String>(brandModel);
     map['year'] = Variable<int>(year);
+    map['initial_odometer_km'] = Variable<int>(initialOdometerKm);
     map['current_odometer_km'] = Variable<int>(currentOdometerKm);
     if (!nullToAbsent || annualTaxDueDate != null) {
       map['annual_tax_due_date'] = Variable<int>(annualTaxDueDate);
@@ -4705,6 +4780,7 @@ class Vehicle extends DataClass implements Insertable<Vehicle> {
       plateNumber: Value(plateNumber),
       brandModel: Value(brandModel),
       year: Value(year),
+      initialOdometerKm: Value(initialOdometerKm),
       currentOdometerKm: Value(currentOdometerKm),
       annualTaxDueDate: annualTaxDueDate == null && nullToAbsent
           ? const Value.absent()
@@ -4735,6 +4811,7 @@ class Vehicle extends DataClass implements Insertable<Vehicle> {
       plateNumber: serializer.fromJson<String>(json['plateNumber']),
       brandModel: serializer.fromJson<String>(json['brandModel']),
       year: serializer.fromJson<int>(json['year']),
+      initialOdometerKm: serializer.fromJson<int>(json['initialOdometerKm']),
       currentOdometerKm: serializer.fromJson<int>(json['currentOdometerKm']),
       annualTaxDueDate: serializer.fromJson<int?>(json['annualTaxDueDate']),
       fiveYearTaxDueDate: serializer.fromJson<int?>(json['fiveYearTaxDueDate']),
@@ -4758,6 +4835,7 @@ class Vehicle extends DataClass implements Insertable<Vehicle> {
       'plateNumber': serializer.toJson<String>(plateNumber),
       'brandModel': serializer.toJson<String>(brandModel),
       'year': serializer.toJson<int>(year),
+      'initialOdometerKm': serializer.toJson<int>(initialOdometerKm),
       'currentOdometerKm': serializer.toJson<int>(currentOdometerKm),
       'annualTaxDueDate': serializer.toJson<int?>(annualTaxDueDate),
       'fiveYearTaxDueDate': serializer.toJson<int?>(fiveYearTaxDueDate),
@@ -4779,6 +4857,7 @@ class Vehicle extends DataClass implements Insertable<Vehicle> {
     String? plateNumber,
     String? brandModel,
     int? year,
+    int? initialOdometerKm,
     int? currentOdometerKm,
     Value<int?> annualTaxDueDate = const Value.absent(),
     Value<int?> fiveYearTaxDueDate = const Value.absent(),
@@ -4797,6 +4876,7 @@ class Vehicle extends DataClass implements Insertable<Vehicle> {
     plateNumber: plateNumber ?? this.plateNumber,
     brandModel: brandModel ?? this.brandModel,
     year: year ?? this.year,
+    initialOdometerKm: initialOdometerKm ?? this.initialOdometerKm,
     currentOdometerKm: currentOdometerKm ?? this.currentOdometerKm,
     annualTaxDueDate: annualTaxDueDate.present
         ? annualTaxDueDate.value
@@ -4827,6 +4907,9 @@ class Vehicle extends DataClass implements Insertable<Vehicle> {
           ? data.brandModel.value
           : this.brandModel,
       year: data.year.present ? data.year.value : this.year,
+      initialOdometerKm: data.initialOdometerKm.present
+          ? data.initialOdometerKm.value
+          : this.initialOdometerKm,
       currentOdometerKm: data.currentOdometerKm.present
           ? data.currentOdometerKm.value
           : this.currentOdometerKm,
@@ -4860,6 +4943,7 @@ class Vehicle extends DataClass implements Insertable<Vehicle> {
           ..write('plateNumber: $plateNumber, ')
           ..write('brandModel: $brandModel, ')
           ..write('year: $year, ')
+          ..write('initialOdometerKm: $initialOdometerKm, ')
           ..write('currentOdometerKm: $currentOdometerKm, ')
           ..write('annualTaxDueDate: $annualTaxDueDate, ')
           ..write('fiveYearTaxDueDate: $fiveYearTaxDueDate, ')
@@ -4883,6 +4967,7 @@ class Vehicle extends DataClass implements Insertable<Vehicle> {
     plateNumber,
     brandModel,
     year,
+    initialOdometerKm,
     currentOdometerKm,
     annualTaxDueDate,
     fiveYearTaxDueDate,
@@ -4905,6 +4990,7 @@ class Vehicle extends DataClass implements Insertable<Vehicle> {
           other.plateNumber == this.plateNumber &&
           other.brandModel == this.brandModel &&
           other.year == this.year &&
+          other.initialOdometerKm == this.initialOdometerKm &&
           other.currentOdometerKm == this.currentOdometerKm &&
           other.annualTaxDueDate == this.annualTaxDueDate &&
           other.fiveYearTaxDueDate == this.fiveYearTaxDueDate &&
@@ -4925,6 +5011,7 @@ class VehiclesCompanion extends UpdateCompanion<Vehicle> {
   final Value<String> plateNumber;
   final Value<String> brandModel;
   final Value<int> year;
+  final Value<int> initialOdometerKm;
   final Value<int> currentOdometerKm;
   final Value<int?> annualTaxDueDate;
   final Value<int?> fiveYearTaxDueDate;
@@ -4944,6 +5031,7 @@ class VehiclesCompanion extends UpdateCompanion<Vehicle> {
     this.plateNumber = const Value.absent(),
     this.brandModel = const Value.absent(),
     this.year = const Value.absent(),
+    this.initialOdometerKm = const Value.absent(),
     this.currentOdometerKm = const Value.absent(),
     this.annualTaxDueDate = const Value.absent(),
     this.fiveYearTaxDueDate = const Value.absent(),
@@ -4964,6 +5052,7 @@ class VehiclesCompanion extends UpdateCompanion<Vehicle> {
     required String plateNumber,
     required String brandModel,
     this.year = const Value.absent(),
+    this.initialOdometerKm = const Value.absent(),
     this.currentOdometerKm = const Value.absent(),
     this.annualTaxDueDate = const Value.absent(),
     this.fiveYearTaxDueDate = const Value.absent(),
@@ -4993,6 +5082,7 @@ class VehiclesCompanion extends UpdateCompanion<Vehicle> {
     Expression<String>? plateNumber,
     Expression<String>? brandModel,
     Expression<int>? year,
+    Expression<int>? initialOdometerKm,
     Expression<int>? currentOdometerKm,
     Expression<int>? annualTaxDueDate,
     Expression<int>? fiveYearTaxDueDate,
@@ -5013,6 +5103,7 @@ class VehiclesCompanion extends UpdateCompanion<Vehicle> {
       if (plateNumber != null) 'plate_number': plateNumber,
       if (brandModel != null) 'brand_model': brandModel,
       if (year != null) 'year': year,
+      if (initialOdometerKm != null) 'initial_odometer_km': initialOdometerKm,
       if (currentOdometerKm != null) 'current_odometer_km': currentOdometerKm,
       if (annualTaxDueDate != null) 'annual_tax_due_date': annualTaxDueDate,
       if (fiveYearTaxDueDate != null)
@@ -5036,6 +5127,7 @@ class VehiclesCompanion extends UpdateCompanion<Vehicle> {
     Value<String>? plateNumber,
     Value<String>? brandModel,
     Value<int>? year,
+    Value<int>? initialOdometerKm,
     Value<int>? currentOdometerKm,
     Value<int?>? annualTaxDueDate,
     Value<int?>? fiveYearTaxDueDate,
@@ -5056,6 +5148,7 @@ class VehiclesCompanion extends UpdateCompanion<Vehicle> {
       plateNumber: plateNumber ?? this.plateNumber,
       brandModel: brandModel ?? this.brandModel,
       year: year ?? this.year,
+      initialOdometerKm: initialOdometerKm ?? this.initialOdometerKm,
       currentOdometerKm: currentOdometerKm ?? this.currentOdometerKm,
       annualTaxDueDate: annualTaxDueDate ?? this.annualTaxDueDate,
       fiveYearTaxDueDate: fiveYearTaxDueDate ?? this.fiveYearTaxDueDate,
@@ -5091,6 +5184,9 @@ class VehiclesCompanion extends UpdateCompanion<Vehicle> {
     }
     if (year.present) {
       map['year'] = Variable<int>(year.value);
+    }
+    if (initialOdometerKm.present) {
+      map['initial_odometer_km'] = Variable<int>(initialOdometerKm.value);
     }
     if (currentOdometerKm.present) {
       map['current_odometer_km'] = Variable<int>(currentOdometerKm.value);
@@ -5140,6 +5236,7 @@ class VehiclesCompanion extends UpdateCompanion<Vehicle> {
           ..write('plateNumber: $plateNumber, ')
           ..write('brandModel: $brandModel, ')
           ..write('year: $year, ')
+          ..write('initialOdometerKm: $initialOdometerKm, ')
           ..write('currentOdometerKm: $currentOdometerKm, ')
           ..write('annualTaxDueDate: $annualTaxDueDate, ')
           ..write('fiveYearTaxDueDate: $fiveYearTaxDueDate, ')
@@ -10640,6 +10737,7 @@ typedef $$WalletsTableCreateCompanionBuilder = WalletsCompanion Function({
   Value<String> walletType,
   Value<int> initialBalanceIdr,
   Value<String> colorHex,
+  Value<String> ownerRole,
   Value<int> creditLimitIdr,
   Value<int?> statementDay,
   Value<int?> dueDay,
@@ -10657,6 +10755,7 @@ typedef $$WalletsTableUpdateCompanionBuilder = WalletsCompanion Function({
   Value<String> walletType,
   Value<int> initialBalanceIdr,
   Value<String> colorHex,
+  Value<String> ownerRole,
   Value<int> creditLimitIdr,
   Value<int?> statementDay,
   Value<int?> dueDay,
@@ -10700,6 +10799,11 @@ class $$WalletsTableFilterComposer
 
   ColumnFilters<String> get colorHex => $composableBuilder(
     column: $table.colorHex,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get ownerRole => $composableBuilder(
+    column: $table.ownerRole,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -10783,6 +10887,11 @@ class $$WalletsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get ownerRole => $composableBuilder(
+    column: $table.ownerRole,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get creditLimitIdr => $composableBuilder(
     column: $table.creditLimitIdr,
     builder: (column) => ColumnOrderings(column),
@@ -10857,6 +10966,9 @@ class $$WalletsTableAnnotationComposer
   GeneratedColumn<String> get colorHex =>
       $composableBuilder(column: $table.colorHex, builder: (column) => column);
 
+  GeneratedColumn<String> get ownerRole =>
+      $composableBuilder(column: $table.ownerRole, builder: (column) => column);
+
   GeneratedColumn<int> get creditLimitIdr => $composableBuilder(
     column: $table.creditLimitIdr,
     builder: (column) => column,
@@ -10924,6 +11036,7 @@ class $$WalletsTableTableManager
                 Value<String> walletType = const Value.absent(),
                 Value<int> initialBalanceIdr = const Value.absent(),
                 Value<String> colorHex = const Value.absent(),
+                Value<String> ownerRole = const Value.absent(),
                 Value<int> creditLimitIdr = const Value.absent(),
                 Value<int?> statementDay = const Value.absent(),
                 Value<int?> dueDay = const Value.absent(),
@@ -10940,6 +11053,7 @@ class $$WalletsTableTableManager
                 walletType: walletType,
                 initialBalanceIdr: initialBalanceIdr,
                 colorHex: colorHex,
+                ownerRole: ownerRole,
                 creditLimitIdr: creditLimitIdr,
                 statementDay: statementDay,
                 dueDay: dueDay,
@@ -10958,6 +11072,7 @@ class $$WalletsTableTableManager
                 Value<String> walletType = const Value.absent(),
                 Value<int> initialBalanceIdr = const Value.absent(),
                 Value<String> colorHex = const Value.absent(),
+                Value<String> ownerRole = const Value.absent(),
                 Value<int> creditLimitIdr = const Value.absent(),
                 Value<int?> statementDay = const Value.absent(),
                 Value<int?> dueDay = const Value.absent(),
@@ -10974,6 +11089,7 @@ class $$WalletsTableTableManager
                 walletType: walletType,
                 initialBalanceIdr: initialBalanceIdr,
                 colorHex: colorHex,
+                ownerRole: ownerRole,
                 creditLimitIdr: creditLimitIdr,
                 statementDay: statementDay,
                 dueDay: dueDay,
@@ -12652,6 +12768,7 @@ typedef $$VehiclesTableCreateCompanionBuilder = VehiclesCompanion Function({
   required String plateNumber,
   required String brandModel,
   Value<int> year,
+  Value<int> initialOdometerKm,
   Value<int> currentOdometerKm,
   Value<int?> annualTaxDueDate,
   Value<int?> fiveYearTaxDueDate,
@@ -12672,6 +12789,7 @@ typedef $$VehiclesTableUpdateCompanionBuilder = VehiclesCompanion Function({
   Value<String> plateNumber,
   Value<String> brandModel,
   Value<int> year,
+  Value<int> initialOdometerKm,
   Value<int> currentOdometerKm,
   Value<int?> annualTaxDueDate,
   Value<int?> fiveYearTaxDueDate,
@@ -12722,6 +12840,11 @@ class $$VehiclesTableFilterComposer
 
   ColumnFilters<int> get year => $composableBuilder(
     column: $table.year,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get initialOdometerKm => $composableBuilder(
+    column: $table.initialOdometerKm,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -12820,6 +12943,11 @@ class $$VehiclesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get initialOdometerKm => $composableBuilder(
+    column: $table.initialOdometerKm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get currentOdometerKm => $composableBuilder(
     column: $table.currentOdometerKm,
     builder: (column) => ColumnOrderings(column),
@@ -12909,6 +13037,11 @@ class $$VehiclesTableAnnotationComposer
   GeneratedColumn<int> get year =>
       $composableBuilder(column: $table.year, builder: (column) => column);
 
+  GeneratedColumn<int> get initialOdometerKm => $composableBuilder(
+    column: $table.initialOdometerKm,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<int> get currentOdometerKm => $composableBuilder(
     column: $table.currentOdometerKm,
     builder: (column) => column,
@@ -12987,6 +13120,7 @@ class $$VehiclesTableTableManager
                 Value<String> plateNumber = const Value.absent(),
                 Value<String> brandModel = const Value.absent(),
                 Value<int> year = const Value.absent(),
+                Value<int> initialOdometerKm = const Value.absent(),
                 Value<int> currentOdometerKm = const Value.absent(),
                 Value<int?> annualTaxDueDate = const Value.absent(),
                 Value<int?> fiveYearTaxDueDate = const Value.absent(),
@@ -13006,6 +13140,7 @@ class $$VehiclesTableTableManager
                 plateNumber: plateNumber,
                 brandModel: brandModel,
                 year: year,
+                initialOdometerKm: initialOdometerKm,
                 currentOdometerKm: currentOdometerKm,
                 annualTaxDueDate: annualTaxDueDate,
                 fiveYearTaxDueDate: fiveYearTaxDueDate,
@@ -13027,6 +13162,7 @@ class $$VehiclesTableTableManager
                 required String plateNumber,
                 required String brandModel,
                 Value<int> year = const Value.absent(),
+                Value<int> initialOdometerKm = const Value.absent(),
                 Value<int> currentOdometerKm = const Value.absent(),
                 Value<int?> annualTaxDueDate = const Value.absent(),
                 Value<int?> fiveYearTaxDueDate = const Value.absent(),
@@ -13046,6 +13182,7 @@ class $$VehiclesTableTableManager
                 plateNumber: plateNumber,
                 brandModel: brandModel,
                 year: year,
+                initialOdometerKm: initialOdometerKm,
                 currentOdometerKm: currentOdometerKm,
                 annualTaxDueDate: annualTaxDueDate,
                 fiveYearTaxDueDate: fiveYearTaxDueDate,

@@ -161,6 +161,7 @@ class VehicleRepository {
     required String brandModel,
     required int year,
     required int currentOdometerKm,
+    int? initialOdometerKm,
     DateTime? annualTaxDueDate,
     DateTime? fiveYearTaxDueDate,
     int estimatedTaxIdr = 0,
@@ -183,6 +184,7 @@ class VehicleRepository {
           plateNumber: Value(plateNumber.trim().toUpperCase()),
           brandModel: Value(brandModel.trim()),
           year: Value(year),
+          initialOdometerKm: Value(initialOdometerKm ?? currentOdometerKm),
           currentOdometerKm: Value(currentOdometerKm),
           annualTaxDueDate: Value(annualTaxDueDate?.millisecondsSinceEpoch),
           fiveYearTaxDueDate: Value(fiveYearTaxDueDate?.millisecondsSinceEpoch),
@@ -209,6 +211,7 @@ class VehicleRepository {
             plateNumber: plateNumber.trim().toUpperCase(),
             brandModel: brandModel.trim(),
             year: Value(year),
+            initialOdometerKm: Value(initialOdometerKm ?? currentOdometerKm),
             currentOdometerKm: Value(currentOdometerKm),
             annualTaxDueDate: Value(annualTaxDueDate?.millisecondsSinceEpoch),
             fiveYearTaxDueDate: Value(
@@ -451,9 +454,15 @@ class VehicleRepository {
     )..where((l) => l.vehicleId.equals(vehicleId) & l.isDeleted.equals(false)))
         .get();
 
+    final activeTrips = await (_db.select(
+      _db.vehicleTrips,
+    )..where((t) => t.vehicleId.equals(vehicleId) & t.isDeleted.equals(false)))
+        .get();
+
     final calc = VehicleCalculatorService.recalculateFuelAndOdometer(
       vehicle: vehicle,
       activeLogs: activeLogs,
+      activeTrips: activeTrips,
     );
 
     for (final entry in calc.kmPerLitreByLogId.entries) {
@@ -464,11 +473,11 @@ class VehicleRepository {
       );
     }
 
-    if (calc.maxOdometerKm > vehicle.currentOdometerKm) {
+    if (calc.latestOdometerKm != vehicle.currentOdometerKm) {
       await (_db.update(
         _db.vehicles,
       )..where((v) => v.id.equals(vehicleId))).write(
-        VehiclesCompanion(currentOdometerKm: Value(calc.maxOdometerKm)),
+        VehiclesCompanion(currentOdometerKm: Value(calc.latestOdometerKm)),
       );
     }
   }

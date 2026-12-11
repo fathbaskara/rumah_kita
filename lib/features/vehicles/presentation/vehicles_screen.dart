@@ -2,6 +2,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/providers/app_providers.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../database/app_database.dart';
 import '../../finance/data/finance_repository.dart';
@@ -31,7 +32,11 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
     return StreamBuilder<List<Wallet>>(
       stream: financeRepo.watchActiveWallets(),
       builder: (context, walletSnap) {
-        final wallets = walletSnap.data ?? const <Wallet>[];
+        final allWallets = walletSnap.data ?? const <Wallet>[];
+        final activeRole = ref.watch(deviceProfileProvider).role;
+        final wallets = allWallets
+            .where((w) => FinanceRepository.canUseWallet(w, activeRole))
+            .toList();
 
         return StreamBuilder<List<Vehicle>>(
           stream: vehicleRepo.watchActiveVehicles(),
@@ -129,7 +134,11 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
                               activeTrips: trips,
                             );
                         final fuelStats =
-                            VehicleCalculatorService.computeFuelStats(logs);
+                            VehicleCalculatorService.computeFuelStats(
+                              logs,
+                              initialOdometerKm:
+                                  activeVehicle.initialOdometerKm,
+                            );
                         final schedules =
                             VehicleCalculatorService.buildUpcomingSchedules(
                               vehicle: activeVehicle,
@@ -634,6 +643,25 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
                                     ),
                                   ),
                                   child: ListTile(
+                                    onTap: log.logType == 'fuel'
+                                        ? () => _showFuelSheet(
+                                            context,
+                                            vehicleRepo,
+                                            activeVehicle!,
+                                            wallets,
+                                            existing: log,
+                                          )
+                                        : (log.logType == 'maintenance'
+                                              ? () => _showMaintenanceSheet(
+                                                  context,
+                                                  vehicleRepo,
+                                                  activeVehicle!,
+                                                  wallets,
+                                                  initialPointKey:
+                                                      log.componentPoint,
+                                                  existing: log,
+                                                )
+                                              : null),
                                     leading: CircleAvatar(
                                       backgroundColor:
                                           theme.colorScheme.secondaryContainer,
@@ -742,10 +770,17 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
       text: (existing?.year ?? DateTime.now().year).toString(),
     );
     final odoCtrl = TextEditingController(
-      text: (existing?.currentOdometerKm ?? 0).toString(),
+      text: existing == null
+          ? '0'
+          : ((existing.initialOdometerKm > 0
+                    ? existing.initialOdometerKm
+                    : existing.currentOdometerKm)
+                .toString()),
     );
     final estTaxCtrl = TextEditingController(
-      text: (existing?.estimatedTaxIdr ?? 0).toString(),
+      text: existing != null && existing.estimatedTaxIdr > 0
+          ? IdFormatters.digitsOnlyFormatted(existing.estimatedTaxIdr)
+          : '',
     );
     DateTime? annualTaxDate = existing?.annualTaxDueDate != null
         ? DateTime.fromMillisecondsSinceEpoch(existing!.annualTaxDueDate!)
@@ -863,6 +898,7 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
                 TextField(
                   controller: estTaxCtrl,
                   keyboardType: TextInputType.number,
+                  inputFormatters: [IdrCurrencyInputFormatter()],
                   decoration: const InputDecoration(
                     labelText: 'Estimasi Pajak Tahunan STNK (Rp)',
                     prefixText: 'Rp ',
@@ -925,6 +961,7 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
                 FilledButton.icon(
                   onPressed: () async {
                     if (nameCtrl.text.trim().isEmpty) return;
+                    final initOdo = IdFormatters.parseDigits(odoCtrl.text);
                     final savedId = await repo.saveVehicle(
                       id: existing?.id,
                       name: nameCtrl.text,
@@ -935,7 +972,8 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
                       brandModel: brandCtrl.text,
                       year:
                           int.tryParse(yearCtrl.text) ?? DateTime.now().year,
-                      currentOdometerKm: IdFormatters.parseDigits(odoCtrl.text),
+                      initialOdometerKm: initOdo,
+                      currentOdometerKm: initOdo,
                       annualTaxDueDate: annualTaxDate,
                       fiveYearTaxDueDate: fiveYearTaxDate,
                       estimatedTaxIdr: IdFormatters.parseDigits(
@@ -962,27 +1000,43 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
     BuildContext context,
     VehicleRepository repo,
     Vehicle vehicle,
-    List<Wallet> wallets,
-  ) async {
+    List<Wallet> wallets, {
+    VehicleLog? existing,
+  }) async {
     final odoCtrl = TextEditingController(
-      text: vehicle.currentOdometerKm > 0
-          ? vehicle.currentOdometerKm.toString()
+      text: existing != null
+          ? existing.odometerKm.toString()
+          : (vehicle.currentOdometerKm > 0
+                ? vehicle.currentOdometerKm.toString()
+                : ''),
+    );
+    final litresCtrl = TextEditingController(
+      text: existing?.fuelLitres != null
+          ? existing!.fuelLitres!.toStringAsFixed(2)
           : '',
     );
-    final litresCtrl = TextEditingController();
-    final pricePerLitreCtrl = TextEditingController(text: '10000');
-    final totalCostCtrl = TextEditingController();
-    final noteCtrl = TextEditingController();
-    var walletId = wallets.isNotEmpty
-        ? wallets.first.id
-        : 'wallet-default-tunai';
-    var serviceDate = DateTime.now();
+    final pricePerLitreCtrl = TextEditingController(
+      text: IdFormatters.digitsOnlyFormatted(
+        existing?.pricePerLitreIdr ?? 10000,
+      ),
+    );
+    final totalCostCtrl = TextEditingController(
+      text: existing != null
+          ? IdFormatters.digitsOnlyFormatted(existing.totalCostIdr)
+          : '',
+    );
+    final noteCtrl = TextEditingController(text: existing?.note ?? '');
+    var walletId = existing?.walletId ??
+        (wallets.isNotEmpty ? wallets.first.id : 'wallet-default-tunai');
+    var serviceDate = existing != null
+        ? DateTime.fromMillisecondsSinceEpoch(existing.serviceDate)
+        : DateTime.now();
 
     void recalcTotalFromLitres() {
       final l = IdFormatters.parseDecimal(litresCtrl.text);
       final p = IdFormatters.parseDigits(pricePerLitreCtrl.text);
       if (l > 0 && p > 0) {
-        totalCostCtrl.text = (l * p).round().toString();
+        totalCostCtrl.text = IdFormatters.digitsOnlyFormatted((l * p).round());
       }
     }
 
@@ -1023,7 +1077,9 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    'Isi BBM — ${vehicle.name}',
+                    existing == null
+                        ? 'Isi BBM — ${vehicle.name}'
+                        : 'Edit Isi BBM — ${vehicle.name}',
                     style: Theme.of(ctx).textTheme.titleLarge?.copyWith(
                       fontWeight: FontWeight.w800,
                     ),
@@ -1051,6 +1107,7 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
                         child: TextField(
                           controller: pricePerLitreCtrl,
                           keyboardType: TextInputType.number,
+                          inputFormatters: [IdrCurrencyInputFormatter()],
                           onChanged: (_) {
                             recalcTotalFromLitres();
                             setLocal(() {});
@@ -1086,6 +1143,7 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
                   TextField(
                     controller: totalCostCtrl,
                     keyboardType: TextInputType.number,
+                    inputFormatters: [IdrCurrencyInputFormatter()],
                     onChanged: (_) {
                       recalcLitresFromTotal();
                       setLocal(() {});
@@ -1137,6 +1195,35 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
                       },
                     ),
                   const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final pickedDate = await showDatePicker(
+                        context: ctx,
+                        initialDate: serviceDate,
+                        firstDate: DateTime(2020),
+                        lastDate: DateTime(2035),
+                      );
+                      if (pickedDate == null || !ctx.mounted) return;
+                      final pickedTime = await showTimePicker(
+                        context: ctx,
+                        initialTime: TimeOfDay.fromDateTime(serviceDate),
+                      );
+                      setLocal(() {
+                        serviceDate = DateTime(
+                          pickedDate.year,
+                          pickedDate.month,
+                          pickedDate.day,
+                          pickedTime?.hour ?? serviceDate.hour,
+                          pickedTime?.minute ?? serviceDate.minute,
+                        );
+                      });
+                    },
+                    icon: const Icon(Icons.calendar_today_outlined, size: 18),
+                    label: Text(
+                      'Tanggal: ${IdFormatters.dateTimeShort(serviceDate)}',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
                   TextField(
                     controller: noteCtrl,
                     decoration: const InputDecoration(
@@ -1161,6 +1248,7 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
                         return;
                       }
                       await repo.saveVehicleLog(
+                        id: existing?.id,
                         vehicleId: vehicle.id,
                         logType: 'fuel',
                         componentPoint: 'fuel',
@@ -1194,6 +1282,7 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
     Vehicle vehicle,
     List<Wallet> wallets, {
     required String initialPointKey,
+    VehicleLog? existing,
   }) async {
     final allPoints = [
       ...VehicleCalculatorService.fixed2DPoints,
@@ -1202,16 +1291,23 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
     var pointKey = allPoints.any((p) => p.key == initialPointKey)
         ? initialPointKey
         : 'oil';
-    final customLabelCtrl = TextEditingController();
-    final odoCtrl = TextEditingController(
-      text: vehicle.currentOdometerKm.toString(),
+    final customLabelCtrl = TextEditingController(
+      text: existing?.customCategoryLabel ?? '',
     );
-    final costCtrl = TextEditingController();
-    final noteCtrl = TextEditingController();
-    var walletId = wallets.isNotEmpty
-        ? wallets.first.id
-        : 'wallet-default-tunai';
-    var serviceDate = DateTime.now();
+    final odoCtrl = TextEditingController(
+      text: (existing?.odometerKm ?? vehicle.currentOdometerKm).toString(),
+    );
+    final costCtrl = TextEditingController(
+      text: existing != null
+          ? IdFormatters.digitsOnlyFormatted(existing.totalCostIdr)
+          : '',
+    );
+    final noteCtrl = TextEditingController(text: existing?.note ?? '');
+    var walletId = existing?.walletId ??
+        (wallets.isNotEmpty ? wallets.first.id : 'wallet-default-tunai');
+    var serviceDate = existing != null
+        ? DateTime.fromMillisecondsSinceEpoch(existing.serviceDate)
+        : DateTime.now();
 
     int suggestedNextOdo(String key, int baseOdo) {
       final meta = VehicleCalculatorService.metaForKey(key);
@@ -1330,6 +1426,7 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
                       child: TextField(
                         controller: costCtrl,
                         keyboardType: TextInputType.number,
+                        inputFormatters: [IdrCurrencyInputFormatter()],
                         decoration: const InputDecoration(
                           labelText: 'Biaya Servis (Rp)',
                           prefixText: 'Rp ',
@@ -1467,6 +1564,35 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
                   ),
                 ],
                 const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final pickedDate = await showDatePicker(
+                      context: ctx,
+                      initialDate: serviceDate,
+                      firstDate: DateTime(2020),
+                      lastDate: DateTime(2035),
+                    );
+                    if (pickedDate == null || !ctx.mounted) return;
+                    final pickedTime = await showTimePicker(
+                      context: ctx,
+                      initialTime: TimeOfDay.fromDateTime(serviceDate),
+                    );
+                    setLocal(() {
+                      serviceDate = DateTime(
+                        pickedDate.year,
+                        pickedDate.month,
+                        pickedDate.day,
+                        pickedTime?.hour ?? serviceDate.hour,
+                        pickedTime?.minute ?? serviceDate.minute,
+                      );
+                    });
+                  },
+                  icon: const Icon(Icons.calendar_today_outlined, size: 18),
+                  label: Text(
+                    'Tanggal Servis: ${IdFormatters.dateTimeShort(serviceDate)}',
+                  ),
+                ),
+                const SizedBox(height: 10),
                 TextField(
                   controller: noteCtrl,
                   maxLines: 2,
@@ -1488,6 +1614,7 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
                       oilTopUpCtrl.text,
                     );
                     await repo.saveVehicleLog(
+                      id: existing?.id,
                       vehicleId: vehicle.id,
                       logType: 'maintenance',
                       componentPoint: pointKey,
@@ -1531,7 +1658,7 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
     var taxType = 'annual_tax';
     final costCtrl = TextEditingController(
       text: vehicle.estimatedTaxIdr > 0
-          ? vehicle.estimatedTaxIdr.toString()
+          ? IdFormatters.digitsOnlyFormatted(vehicle.estimatedTaxIdr)
           : '',
     );
     final noteCtrl = TextEditingController();
@@ -1599,6 +1726,7 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
                 TextField(
                   controller: costCtrl,
                   keyboardType: TextInputType.number,
+                  inputFormatters: [IdrCurrencyInputFormatter()],
                   decoration: const InputDecoration(
                     labelText: 'Nominal Pajak Dibayar (Rp)',
                     prefixText: 'Rp ',

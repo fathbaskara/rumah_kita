@@ -230,53 +230,81 @@ class VehicleCalculatorService {
   }
 
   /// Computes chronological per-fillup `km/L` map (`logId -> kmPerLitre`)
-  /// and max odometer across all active logs for a vehicle.
-  static ({Map<String, double?> kmPerLitreByLogId, int maxOdometerKm})
+  /// sorted by transaction date (`serviceDate`), using `vehicle.initialOdometerKm`
+  /// as the baseline for the first fill-up, and determines `latestOdometerKm`
+  /// from the newest transaction/trip by date.
+  static ({Map<String, double?> kmPerLitreByLogId, int latestOdometerKm})
   recalculateFuelAndOdometer({
     required Vehicle vehicle,
     required List<VehicleLog> activeLogs,
+    List<VehicleTrip> activeTrips = const [],
   }) {
-    var maxOdo = vehicle.currentOdometerKm;
+    var latestOdo = vehicle.initialOdometerKm;
+    var latestDateMs = -1;
+    var latestCreatedMs = -1;
+
     for (final log in activeLogs) {
-      if (log.odometerKm > maxOdo) {
-        maxOdo = log.odometerKm;
+      if (log.odometerKm <= 0) continue;
+      if (log.serviceDate > latestDateMs ||
+          (log.serviceDate == latestDateMs &&
+              log.createdAt > latestCreatedMs)) {
+        latestDateMs = log.serviceDate;
+        latestCreatedMs = log.createdAt;
+        latestOdo = log.odometerKm;
+      }
+    }
+
+    for (final trip in activeTrips) {
+      if (trip.odometerEndKm <= 0) continue;
+      if (trip.endTime > latestDateMs ||
+          (trip.endTime == latestDateMs && trip.createdAt > latestCreatedMs)) {
+        latestDateMs = trip.endTime;
+        latestCreatedMs = trip.createdAt;
+        latestOdo = trip.odometerEndKm;
       }
     }
 
     final fuelLogs = activeLogs.where((l) => l.logType == 'fuel').toList()
       ..sort((a, b) {
-        final byOdo = a.odometerKm.compareTo(b.odometerKm);
-        if (byOdo != 0) return byOdo;
         final byDate = a.serviceDate.compareTo(b.serviceDate);
         if (byDate != 0) return byDate;
-        return a.createdAt.compareTo(b.createdAt);
+        final byCreated = a.createdAt.compareTo(b.createdAt);
+        if (byCreated != 0) return byCreated;
+        return a.odometerKm.compareTo(b.odometerKm);
       });
 
     final result = <String, double?>{};
-    VehicleLog? prevFuel;
+    int? prevOdo = vehicle.initialOdometerKm > 0
+        ? vehicle.initialOdometerKm
+        : null;
 
     for (final current in fuelLogs) {
       final litres = current.fuelLitres ?? 0;
-      if (prevFuel != null &&
-          litres > 0 &&
-          current.odometerKm > prevFuel.odometerKm) {
-        final distance = current.odometerKm - prevFuel.odometerKm;
+      if (prevOdo != null && litres > 0 && current.odometerKm > prevOdo) {
+        final distance = current.odometerKm - prevOdo;
         result[current.id] = distance / litres;
       } else {
         result[current.id] = null;
       }
-      prevFuel = current;
+      if (current.odometerKm > 0) {
+        prevOdo = current.odometerKm;
+      }
     }
 
-    return (kmPerLitreByLogId: result, maxOdometerKm: maxOdo);
+    return (kmPerLitreByLogId: result, latestOdometerKm: latestOdo);
   }
 
-  static FuelEfficiencyStats computeFuelStats(List<VehicleLog> activeLogs) {
+  static FuelEfficiencyStats computeFuelStats(
+    List<VehicleLog> activeLogs, {
+    int initialOdometerKm = 0,
+  }) {
     final fuelLogs = activeLogs.where((l) => l.logType == 'fuel').toList()
       ..sort((a, b) {
-        final byOdo = a.odometerKm.compareTo(b.odometerKm);
-        if (byOdo != 0) return byOdo;
-        return a.serviceDate.compareTo(b.serviceDate);
+        final byDate = a.serviceDate.compareTo(b.serviceDate);
+        if (byDate != 0) return byDate;
+        final byCreated = a.createdAt.compareTo(b.createdAt);
+        if (byCreated != 0) return byCreated;
+        return a.odometerKm.compareTo(b.odometerKm);
       });
 
     if (fuelLogs.isEmpty) {
@@ -298,14 +326,14 @@ class VehicleCalculatorService {
     double? latestKml;
     final trend = <FuelTrendPoint>[];
 
-    VehicleLog? prev;
+    int? prevOdo = initialOdometerKm > 0 ? initialOdometerKm : null;
     for (final log in fuelLogs) {
       final litres = log.fuelLitres ?? 0;
       totalFuelSpent += log.totalCostIdr;
       totalLitres += litres;
 
-      if (prev != null && litres > 0 && log.odometerKm > prev.odometerKm) {
-        final dist = log.odometerKm - prev.odometerKm;
+      if (prevOdo != null && litres > 0 && log.odometerKm > prevOdo) {
+        final dist = log.odometerKm - prevOdo;
         final kml = dist / litres;
         latestKml = kml;
         measuredDistanceKm += dist;
@@ -319,7 +347,9 @@ class VehicleCalculatorService {
           ),
         );
       }
-      prev = log;
+      if (log.odometerKm > 0) {
+        prevOdo = log.odometerKm;
+      }
     }
 
     final avgKml = (measuredDistanceKm > 0 && measuredLitres > 0)

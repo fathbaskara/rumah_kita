@@ -182,7 +182,12 @@ class LanSyncService {
       req.response.headers.contentType = ContentType.json;
       req.response.write(jsonEncode({'payload': mine}));
       await req.response.close();
-      _events.add('Sinkron 2 arah dengan $peerName: ${merged.summary()}');
+      final sameRoleWarn = (peerRole == p.role)
+          ? ' (PERHATIAN: Kedua HP sama-sama berprofil ${p.role}!)'
+          : '';
+      _events.add(
+        'Sinkron 2 arah dengan $peerName: ${merged.summary()}$sameRoleWarn',
+      );
     } catch (e) {
       req.response.statusCode = 500;
       req.response.write(jsonEncode({'error': e.toString()}));

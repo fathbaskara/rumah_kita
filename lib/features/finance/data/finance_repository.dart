@@ -86,8 +86,13 @@ class FinanceRepository {
     'Anak & Pendidikan',
     'Kesehatan',
     'Keluarga & Sedekah',
+    'Rekonsiliasi Saldo',
     'Lainnya',
   ];
+
+  static bool canUseWallet(Wallet wallet, String activeRole) {
+    return wallet.ownerRole == 'Bersama' || wallet.ownerRole == activeRole;
+  }
 
   final AppDatabase _db;
   final HlcClock _hlc;
@@ -143,6 +148,7 @@ class FinanceRepository {
     required String name,
     required String walletType,
     required int initialBalanceIdr,
+    String ownerRole = 'Bersama',
     int creditLimitIdr = 0,
     int? statementDay,
     int? dueDay,
@@ -162,6 +168,7 @@ class FinanceRepository {
             name: Value(name.trim()),
             walletType: Value(walletType),
             initialBalanceIdr: Value(initialBalanceIdr),
+            ownerRole: Value(ownerRole),
             creditLimitIdr: Value(creditLimitIdr),
             statementDay: Value(statementDay),
             dueDay: Value(dueDay),
@@ -184,6 +191,7 @@ class FinanceRepository {
             name: name.trim(),
             walletType: Value(walletType),
             initialBalanceIdr: Value(initialBalanceIdr),
+            ownerRole: Value(ownerRole),
             creditLimitIdr: Value(creditLimitIdr),
             statementDay: Value(statementDay),
             dueDay: Value(dueDay),
@@ -624,6 +632,49 @@ class FinanceRepository {
       }
     });
     _db.markTablesUpdated(_db.allTables);
+  }
+
+  /// Creates a manual reconciliation adjustment transaction so the wallet's
+  /// live balance matches `actualBalanceIdr`, tagged for 2-way sync.
+  Future<bool> reconcileWalletBalance({
+    required WalletWithBalance walletWithBalance,
+    required int actualBalanceIdr,
+    String note = '',
+  }) async {
+    final diff = actualBalanceIdr - walletWithBalance.currentBalanceIdr;
+    if (diff == 0) return false;
+    await saveTransaction(
+      type: diff > 0 ? 'income' : 'expense',
+      amountIdr: diff.abs(),
+      category: 'Rekonsiliasi Saldo',
+      walletId: walletWithBalance.wallet.id,
+      transactionDate: DateTime.now(),
+      note: note.trim().isNotEmpty
+          ? 'Rekonsiliasi Manual: ${note.trim()}'
+          : 'Rekonsiliasi Manual (Penyesuaian Saldo Aktual)',
+      linkedSourceType: 'manual_reconciliation',
+      linkedSourceId: walletWithBalance.wallet.id,
+    );
+    return true;
+  }
+
+  /// Manually re-tags a transaction's owner ('Suami' / 'Istri') and bumps HLC
+  /// so the corrected tag syncs to the partner phone.
+  Future<void> manualRetagTransactionOwner({
+    required String txId,
+    required String newOwnerRole,
+  }) async {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    await (_db.update(
+      _db.transactions,
+    )..where((t) => t.id.equals(txId))).write(
+      TransactionsCompanion(
+        authorName: Value(newOwnerRole),
+        updatedAt: Value(nowMs),
+        hlc: Value(_hlc.now()),
+      ),
+    );
+    _db.markTablesUpdated({_db.transactions});
   }
 }
 

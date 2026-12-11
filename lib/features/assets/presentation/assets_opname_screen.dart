@@ -80,7 +80,9 @@ class _AssetsOpnameScreenState extends ConsumerState<AssetsOpnameScreen>
   }) async {
     final nameCtrl = TextEditingController(text: asset?.name ?? '');
     final priceCtrl = TextEditingController(
-      text: asset != null ? asset.purchasePriceIdr.toString() : '',
+      text: asset != null
+          ? IdFormatters.digitsOnlyFormatted(asset.purchasePriceIdr)
+          : '',
     );
     final qtyCtrl = TextEditingController(
       text: asset != null ? asset.expectedQty.toString() : '1',
@@ -181,6 +183,7 @@ class _AssetsOpnameScreenState extends ConsumerState<AssetsOpnameScreen>
                       child: TextField(
                         controller: priceCtrl,
                         keyboardType: TextInputType.number,
+                        inputFormatters: [IdrCurrencyInputFormatter()],
                         decoration: const InputDecoration(
                           labelText: 'Nilai Beli / Estimasi (Rp)',
                           prefixText: 'Rp ',

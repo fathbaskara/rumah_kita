@@ -97,18 +97,29 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
   }
 
   Future<void> _syncTo(List<String> ips, int port) async {
+    if (ips.isEmpty) {
+      setState(
+        () => _status =
+            'Gagal: QR/Host tidak memiliki alamat IP Wi-Fi atau Hotspot.',
+      );
+      return;
+    }
     setState(() {
       _busy = true;
       _status = 'Menyinkronkan 2 arah dengan ${ips.first}...';
     });
     try {
-      final code = ref.read(deviceProfileProvider).pairingCode;
+      final profile = ref.read(deviceProfileProvider);
       final r = await ref
           .read(lanSyncServiceProvider)
-          .syncWithAny(ips: ips, port: port, code: code);
+          .syncWithAny(ips: ips, port: port, code: profile.pairingCode);
       await _logHistory(r.peerName, r.peerRole, r.merged, 'wifi');
+      final sameRoleWarn = (r.peerRole == profile.role)
+          ? '\nPERHATIAN: Kedua HP sama-sama berprofil ${profile.role}. Ubah salah satu di tab Keuangan.'
+          : '';
       setState(
-        () => _status = 'Sinkron 2 arah dengan ${r.peerName}: ${r.merged.summary()}',
+        () => _status =
+            'Sinkron 2 arah dengan ${r.peerName}: ${r.merged.summary()}$sameRoleWarn',
       );
     } catch (e) {
       setState(() => _status = 'Gagal: $e');

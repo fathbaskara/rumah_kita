@@ -45,6 +45,11 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
       appBar: AppBar(
         title: const Text('Keuangan Rumah'),
         actions: [
+          IconButton(
+            tooltip: 'Rekonsiliasi Manual & Koreksi Label',
+            icon: const Icon(Icons.balance_outlined),
+            onPressed: () => _showManualReconDialog(context, repo),
+          ),
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: ActionChip(
@@ -80,11 +85,12 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
           final walletMap = {
             for (final w in wallets) w.wallet.id: w.wallet.name,
           };
-          final totalAllWallets = wallets
-              .where((w) => !w.isCreditAccount)
-              .fold<int>(0, (sum, w) => sum + w.currentBalanceIdr);
           final cashWallets = wallets
-              .where((w) => !w.isCreditAccount)
+              .where(
+                (w) =>
+                    !w.isCreditAccount &&
+                    FinanceRepository.canUseWallet(w.wallet, profile.role),
+              )
               .map((w) => w.wallet)
               .toList();
 
@@ -110,6 +116,22 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                       (byCategory[tx.category] ?? 0) + tx.amountIdr;
                 }
               }
+
+              final isReadOnlyPartnerTab =
+                  _authorFilter != 'Semua' && _authorFilter != profile.role;
+              final visibleWallets = _authorFilter == 'Semua'
+                  ? wallets
+                  : wallets
+                        .where(
+                          (wb) => FinanceRepository.canUseWallet(
+                            wb.wallet,
+                            _authorFilter,
+                          ),
+                        )
+                        .toList();
+              final totalVisibleBalance = visibleWallets
+                  .where((w) => !w.isCreditAccount)
+                  .fold<int>(0, (sum, w) => sum + w.currentBalanceIdr);
 
               return ListView(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
@@ -164,6 +186,39 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                     },
                   ),
                   const SizedBox(height: 14),
+                  if (isReadOnlyPartnerTab) ...[
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 9,
+                      ),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.secondaryContainer,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.visibility_outlined,
+                            size: 18,
+                            color: theme.colorScheme.onSecondaryContainer,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Mode Lihat Saja: Anda melihat catatan $_authorFilter (HP ini berprofil ${profile.role}).',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: theme.colorScheme.onSecondaryContainer,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
 
                   // Summary Card
                   Container(
@@ -183,7 +238,9 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Total Saldo Seluruh Dompet',
+                          _authorFilter == 'Semua'
+                              ? 'Total Saldo Seluruh Dompet'
+                              : 'Total Saldo Dompet ($_authorFilter & Bersama)',
                           style: TextStyle(
                             color: theme.colorScheme.onPrimary.withValues(
                               alpha: 0.85,
@@ -193,7 +250,7 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          IdFormatters.rupiah(totalAllWallets),
+                          IdFormatters.rupiah(totalVisibleBalance),
                           style: TextStyle(
                             color: theme.colorScheme.onPrimary,
                             fontSize: 26,
@@ -253,20 +310,29 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                     ],
                   ),
                   SizedBox(
-                    height: 82,
+                    height: 92,
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
-                      itemCount: wallets.length,
+                      itemCount: visibleWallets.length,
                       separatorBuilder: (_, _) => const SizedBox(width: 10),
                       itemBuilder: (context, idx) {
-                        final wb = wallets[idx];
+                        final wb = visibleWallets[idx];
+                        final canEditWallet = FinanceRepository.canUseWallet(
+                          wb.wallet,
+                          profile.role,
+                        );
                         return InkWell(
                           borderRadius: BorderRadius.circular(14),
-                          onTap: () =>
-                              _showWalletDialog(context, repo, existing: wb),
+                          onTap: canEditWallet && !isReadOnlyPartnerTab
+                              ? () => _showWalletDialog(
+                                  context,
+                                  repo,
+                                  existing: wb,
+                                )
+                              : null,
                           child: Container(
-                            width: 168,
-                            padding: const EdgeInsets.all(12),
+                            width: 176,
+                            padding: const EdgeInsets.all(10),
                             decoration: BoxDecoration(
                               color: theme.colorScheme.surfaceContainerHighest
                                   .withValues(alpha: 0.6),
@@ -279,14 +345,24 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                Text(
-                                  wb.wallet.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        wb.wallet.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    _AuthorBadge(
+                                      authorName: wb.wallet.ownerRole,
+                                    ),
+                                  ],
                                 ),
                                 const SizedBox(height: 4),
                                 if (wb.isCreditAccount) ...[
@@ -382,15 +458,18 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                                   '${detail.walletName} • Cicilan ${next.installmentNumber}/${detail.plan.totalMonths} (${IdFormatters.rupiah(next.amountIdr)})\nJatuh tempo: ${IdFormatters.dateShort(DateTime.fromMillisecondsSinceEpoch(next.dueDate))} • Sisa total: ${IdFormatters.rupiah(detail.remainingAmountIdr)}',
                                   style: const TextStyle(fontSize: 11.5),
                                 ),
-                                trailing: FilledButton.tonal(
-                                  onPressed: () => _showPayInstallmentDialog(
-                                    context,
-                                    repo,
-                                    detail,
-                                    cashWallets,
-                                  ),
-                                  child: const Text('Bayar'),
-                                ),
+                                trailing: isReadOnlyPartnerTab
+                                    ? null
+                                    : FilledButton.tonal(
+                                        onPressed: () =>
+                                            _showPayInstallmentDialog(
+                                              context,
+                                              repo,
+                                              detail,
+                                              cashWallets,
+                                            ),
+                                        child: const Text('Bayar'),
+                                      ),
                               ),
                             );
                           }),
@@ -452,6 +531,12 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                       final walletName =
                           walletMap[tx.walletId] ?? 'Dompet Rumah';
 
+                      final canModifyTx =
+                          !isReadOnlyPartnerTab &&
+                          tx.authorName.toLowerCase().contains(
+                            profile.role.toLowerCase(),
+                          );
+
                       return Card(
                         margin: const EdgeInsets.only(bottom: 8),
                         elevation: 0,
@@ -464,12 +549,14 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                           ),
                         ),
                         child: ListTile(
-                          onTap: () => _showTransactionSheet(
-                            context,
-                            repo,
-                            wallets.map((e) => e.wallet).toList(),
-                            existing: tx,
-                          ),
+                          onTap: canModifyTx
+                              ? () => _showTransactionSheet(
+                                  context,
+                                  repo,
+                                  wallets.map((e) => e.wallet).toList(),
+                                  existing: tx,
+                                )
+                              : null,
                           leading: CircleAvatar(
                             backgroundColor: isIncome
                                 ? const Color(0xFFDCFCE7)
@@ -569,35 +656,41 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                               ),
                             ],
                           ),
-                          trailing: IconButton(
-                            icon: const Icon(Icons.delete_outline, size: 20),
-                            tooltip: 'Hapus',
-                            onPressed: () async {
-                              final ok = await showDialog<bool>(
-                                context: context,
-                                builder: (ctx) => AlertDialog(
-                                  title: const Text('Hapus Catatan?'),
-                                  content: Text(
-                                    'Hapus "${tx.category}" sebesar ${IdFormatters.rupiah(tx.amountIdr)}?',
+                          trailing: canModifyTx
+                              ? IconButton(
+                                  icon: const Icon(
+                                    Icons.delete_outline,
+                                    size: 20,
                                   ),
-                                  actions: [
-                                    TextButton(
-                                      onPressed: () =>
-                                          Navigator.pop(ctx, false),
-                                      child: const Text('Batal'),
-                                    ),
-                                    FilledButton(
-                                      onPressed: () => Navigator.pop(ctx, true),
-                                      child: const Text('Hapus'),
-                                    ),
-                                  ],
-                                ),
-                              );
-                              if (ok == true) {
-                                await repo.softDeleteTransaction(tx.id);
-                              }
-                            },
-                          ),
+                                  tooltip: 'Hapus',
+                                  onPressed: () async {
+                                    final ok = await showDialog<bool>(
+                                      context: context,
+                                      builder: (ctx) => AlertDialog(
+                                        title: const Text('Hapus Catatan?'),
+                                        content: Text(
+                                          'Hapus "${tx.category}" sebesar ${IdFormatters.rupiah(tx.amountIdr)}?',
+                                        ),
+                                        actions: [
+                                          TextButton(
+                                            onPressed: () =>
+                                                Navigator.pop(ctx, false),
+                                            child: const Text('Batal'),
+                                          ),
+                                          FilledButton(
+                                            onPressed: () =>
+                                                Navigator.pop(ctx, true),
+                                            child: const Text('Hapus'),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                    if (ok == true) {
+                                      await repo.softDeleteTransaction(tx.id);
+                                    }
+                                  },
+                                )
+                              : null,
                         ),
                       );
                     }),
@@ -607,18 +700,268 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
           );
         },
       ),
-      floatingActionButton: StreamBuilder<List<Wallet>>(
-        stream: repo.watchActiveWallets(),
-        builder: (context, snap) {
-          final wallets = snap.data ?? const <Wallet>[];
-          return FloatingActionButton.extended(
-            onPressed: () => _showTransactionSheet(context, repo, wallets),
-            icon: const Icon(Icons.add),
-            label: const Text('Catat Keuangan'),
-          );
-        },
+      floatingActionButton: (_authorFilter != 'Semua' &&
+              _authorFilter != profile.role)
+          ? null
+          : StreamBuilder<List<Wallet>>(
+              stream: repo.watchActiveWallets(),
+              builder: (context, snap) {
+                final wallets = snap.data ?? const <Wallet>[];
+                return FloatingActionButton.extended(
+                  onPressed: () => _showTransactionSheet(context, repo, wallets),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Catat Keuangan'),
+                );
+              },
+            ),
+    );
+  }
+
+  Future<void> _showManualReconDialog(
+    BuildContext context,
+    FinanceRepository repo,
+  ) async {
+    final profile = ref.read(deviceProfileProvider);
+    final wallets = (await repo.watchWalletsWithBalances().first)
+        .where(
+          (wb) =>
+              !wb.isCreditAccount &&
+              FinanceRepository.canUseWallet(wb.wallet, profile.role),
+        )
+        .toList();
+    final monthTxs = await repo
+        .watchTransactionsForMonth(
+          year: _selectedMonth.year,
+          month: _selectedMonth.month,
+          roleOrAuthorFilter: 'Semua',
+        )
+        .first;
+    if (!context.mounted) return;
+
+    WalletWithBalance? selectedWallet = wallets.isNotEmpty
+        ? wallets.first
+        : null;
+    final actualCtrl = TextEditingController(
+      text: selectedWallet != null
+          ? IdFormatters.digitsOnlyFormatted(selectedWallet.currentBalanceIdr)
+          : '',
+    );
+    final reconNoteCtrl = TextEditingController();
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => DefaultTabController(
+        length: 2,
+        child: StatefulBuilder(
+          builder: (ctx, setLocal) {
+            final actualVal = IdFormatters.parseDigits(actualCtrl.text);
+            final diff = selectedWallet != null
+                ? actualVal - selectedWallet!.currentBalanceIdr
+                : 0;
+
+            return AlertDialog(
+              title: const Text('Rekonsiliasi Manual & Koreksi'),
+              content: SizedBox(
+                width: 340,
+                height: 360,
+                child: Column(
+                  children: [
+                    const TabBar(
+                      tabs: [
+                        Tab(text: 'Saldo Dompet'),
+                        Tab(text: 'Tag Suami/Istri'),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Expanded(
+                      child: TabBarView(
+                        children: [
+                          // Tab 1: Balance Reconciliation
+                          SingleChildScrollView(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (wallets.isEmpty)
+                                  const Text('Belum ada dompet yang tersedia.')
+                                else ...[
+                                  DropdownButtonFormField<String>(
+                                    initialValue: selectedWallet!.wallet.id,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Pilih Dompet',
+                                      border: OutlineInputBorder(),
+                                    ),
+                                    items: wallets
+                                        .map(
+                                          (wb) => DropdownMenuItem(
+                                            value: wb.wallet.id,
+                                            child: Text(
+                                              '${wb.wallet.name} (${IdFormatters.rupiah(wb.currentBalanceIdr)})',
+                                            ),
+                                          ),
+                                        )
+                                        .toList(),
+                                    onChanged: (id) {
+                                      if (id == null) return;
+                                      final found = wallets.firstWhere(
+                                        (w) => w.wallet.id == id,
+                                      );
+                                      setLocal(() {
+                                        selectedWallet = found;
+                                        actualCtrl.text =
+                                            IdFormatters.digitsOnlyFormatted(
+                                              found.currentBalanceIdr,
+                                            );
+                                      });
+                                    },
+                                  ),
+                                  const SizedBox(height: 10),
+                                  TextField(
+                                    controller: actualCtrl,
+                                    keyboardType: TextInputType.number,
+                                    inputFormatters: [
+                                      IdrCurrencyInputFormatter(),
+                                    ],
+                                    onChanged: (_) => setLocal(() {}),
+                                    decoration: const InputDecoration(
+                                      labelText: 'Saldo Aktual di Rekening/Dompet',
+                                      prefixText: 'Rp ',
+                                      border: OutlineInputBorder(),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    diff == 0
+                                        ? 'Saldo sudah cocok (Selisih Rp 0)'
+                                        : 'Selisih: ${IdFormatters.rupiah(diff, showSign: true)} (akan dibuat transaksi penyesuaian untuk Sync)',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: diff == 0
+                                          ? Colors.green
+                                          : Colors.orange.shade800,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  TextField(
+                                    controller: reconNoteCtrl,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Catatan Rekonsiliasi',
+                                      hintText: 'Mis. Biaya admin / selisih hitung',
+                                      border: OutlineInputBorder(),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  FilledButton.icon(
+                                    onPressed: diff == 0
+                                        ? null
+                                        : () async {
+                                            await repo.reconcileWalletBalance(
+                                              walletWithBalance:
+                                                  selectedWallet!,
+                                              actualBalanceIdr: actualVal,
+                                              note: reconNoteCtrl.text,
+                                            );
+                                            if (ctx.mounted) {
+                                              Navigator.pop(ctx);
+                                              ScaffoldMessenger.of(
+                                                context,
+                                              ).showSnackBar(
+                                                const SnackBar(
+                                                  content: Text(
+                                                    'Rekonsiliasi disimpan & siap disinkronkan!',
+                                                  ),
+                                                ),
+                                              );
+                                            }
+                                          },
+                                    icon: const Icon(Icons.check),
+                                    label: const Text('Sesuaikan Saldo'),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          // Tab 2: Manual Re-tag Owner for Sync
+                          monthTxs.isEmpty
+                              ? const Center(
+                                  child: Text(
+                                    'Belum ada transaksi bulan ini.',
+                                    style: TextStyle(fontSize: 12),
+                                  ),
+                                )
+                              : ListView.builder(
+                                  itemCount: monthTxs.length,
+                                  itemBuilder: (context, idx) {
+                                    final tx = monthTxs[idx];
+                                    final isWife = tx.authorName
+                                        .toLowerCase()
+                                        .contains('istri');
+                                    final currentOwner = isWife
+                                        ? 'Istri'
+                                        : 'Suami';
+                                    final targetOwner = isWife
+                                        ? 'Suami'
+                                        : 'Istri';
+                                    return ListTile(
+                                      dense: true,
+                                      contentPadding: EdgeInsets.zero,
+                                      title: Text(
+                                        '${tx.category} (${IdFormatters.rupiah(tx.amountIdr)})',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 12.5,
+                                        ),
+                                      ),
+                                      subtitle: Text(
+                                        'Saat ini: $currentOwner • ${IdFormatters.dateShort(DateTime.fromMillisecondsSinceEpoch(tx.transactionDate))}',
+                                        style: const TextStyle(fontSize: 11),
+                                      ),
+                                      trailing: TextButton(
+                                        onPressed: () async {
+                                          await repo
+                                              .manualRetagTransactionOwner(
+                                                txId: tx.id,
+                                                newOwnerRole: targetOwner,
+                                              );
+                                          if (ctx.mounted) {
+                                            Navigator.pop(ctx);
+                                            ScaffoldMessenger.of(
+                                              context,
+                                            ).showSnackBar(
+                                              SnackBar(
+                                                content: Text(
+                                                  'Tag diubah ke $targetOwner & siap disinkronkan.',
+                                                ),
+                                              ),
+                                            );
+                                          }
+                                        },
+                                        child: Text('Ubah -> $targetOwner'),
+                                      ),
+                                    );
+                                  },
+                                ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Tutup'),
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
+    actualCtrl.dispose();
+    reconNoteCtrl.dispose();
   }
 
   Future<void> _showProfileSwitcherDialog(
@@ -789,11 +1132,13 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
   }) async {
     final nameCtrl = TextEditingController(text: existing?.wallet.name ?? '');
     final initCtrl = TextEditingController(
-      text: existing != null ? existing.wallet.initialBalanceIdr.toString() : '0',
+      text: existing != null
+          ? IdFormatters.digitsOnlyFormatted(existing.wallet.initialBalanceIdr)
+          : '',
     );
     final limitCtrl = TextEditingController(
       text: existing != null && existing.wallet.creditLimitIdr > 0
-          ? existing.wallet.creditLimitIdr.toString()
+          ? IdFormatters.digitsOnlyFormatted(existing.wallet.creditLimitIdr)
           : '',
     );
     final stmtDayCtrl = TextEditingController(
@@ -803,6 +1148,8 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
       text: existing?.wallet.dueDay?.toString() ?? '',
     );
     var walletType = existing?.wallet.walletType ?? 'bank';
+    var ownerRole =
+        existing?.wallet.ownerRole ?? ref.read(deviceProfileProvider).role;
 
     await showDialog<void>(
       context: context,
@@ -853,10 +1200,30 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                 },
               ),
               const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: ownerRole,
+                decoration: const InputDecoration(
+                  labelText: 'Pemilik Dompet (Kantong)',
+                  border: OutlineInputBorder(),
+                ),
+                items: const [
+                  DropdownMenuItem(value: 'Suami', child: Text('Khusus Suami')),
+                  DropdownMenuItem(value: 'Istri', child: Text('Khusus Istri')),
+                  DropdownMenuItem(
+                    value: 'Bersama',
+                    child: Text('Bersama (Suami & Istri)'),
+                  ),
+                ],
+                onChanged: (v) {
+                  if (v != null) setLocal(() => ownerRole = v);
+                },
+              ),
+              const SizedBox(height: 12),
               if (isCredit) ...[
                 TextField(
                   controller: limitCtrl,
                   keyboardType: TextInputType.number,
+                  inputFormatters: [IdrCurrencyInputFormatter()],
                   decoration: const InputDecoration(
                     labelText: 'Limit Kredit / PayLater (Rp)',
                     prefixText: 'Rp ',
@@ -893,8 +1260,10 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                 TextField(
                   controller: initCtrl,
                   keyboardType: TextInputType.number,
+                  inputFormatters: [IdrCurrencyInputFormatter()],
                   decoration: const InputDecoration(
                     labelText: 'Saldo Awal (Rp)',
+                    prefixText: 'Rp ',
                     border: OutlineInputBorder(),
                   ),
                 ),
@@ -913,6 +1282,7 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                   id: existing?.wallet.id,
                   name: nameCtrl.text,
                   walletType: walletType,
+                  ownerRole: ownerRole,
                   initialBalanceIdr: isCredit
                       ? 0
                       : IdFormatters.parseDigits(initCtrl.text),
@@ -943,9 +1313,15 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
     List<Wallet> wallets, {
     FinanceTransaction? existing,
   }) async {
+    final profile = ref.read(deviceProfileProvider);
+    final allowedWallets = wallets
+        .where((w) => FinanceRepository.canUseWallet(w, profile.role))
+        .toList();
     var type = existing?.type ?? 'expense';
     final amountCtrl = TextEditingController(
-      text: existing != null ? existing.amountIdr.toString() : '',
+      text: existing != null
+          ? IdFormatters.digitsOnlyFormatted(existing.amountIdr)
+          : '',
     );
     final noteCtrl = TextEditingController(text: existing?.note ?? '');
     var selectedCategory =
@@ -956,7 +1332,9 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
     final customCatCtrl = TextEditingController();
     var selectedWalletId =
         existing?.walletId ??
-        (wallets.isNotEmpty ? wallets.first.id : 'wallet-default-tunai');
+        (allowedWallets.isNotEmpty
+            ? allowedWallets.first.id
+            : 'wallet-default-tunai');
     var isInstallment = false;
     var tenorMonths = 3;
     final installmentTitleCtrl = TextEditingController();
@@ -1027,6 +1405,7 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                   TextField(
                     controller: amountCtrl,
                     keyboardType: TextInputType.number,
+                    inputFormatters: [IdrCurrencyInputFormatter()],
                     autofocus: existing == null,
                     decoration: const InputDecoration(
                       labelText: 'Nominal (Rp)',
@@ -1064,20 +1443,21 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                     ),
                   ],
                   const SizedBox(height: 12),
-                  if (wallets.isNotEmpty)
+                  if (allowedWallets.isNotEmpty)
                     DropdownButtonFormField<String>(
-                      initialValue: wallets.any((w) => w.id == selectedWalletId)
+                      initialValue:
+                          allowedWallets.any((w) => w.id == selectedWalletId)
                           ? selectedWalletId
-                          : wallets.first.id,
-                      decoration: const InputDecoration(
-                        labelText: 'Dompet / Rekening / CC / PayLater',
-                        border: OutlineInputBorder(),
+                          : allowedWallets.first.id,
+                      decoration: InputDecoration(
+                        labelText: 'Dompet (${profile.role} & Bersama)',
+                        border: const OutlineInputBorder(),
                       ),
-                      items: wallets
+                      items: allowedWallets
                           .map(
                             (w) => DropdownMenuItem(
                               value: w.id,
-                              child: Text(w.name),
+                              child: Text('${w.name} (${w.ownerRole})'),
                             ),
                           )
                           .toList(),
@@ -1087,7 +1467,7 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                     ),
                   if (existing == null &&
                       type == 'expense' &&
-                      wallets.any(
+                      allowedWallets.any(
                         (w) =>
                             w.id == selectedWalletId &&
                             (w.walletType == 'credit_card' ||

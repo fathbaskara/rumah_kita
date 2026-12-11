@@ -13,6 +13,8 @@ class Wallets extends Table {
   TextColumn get walletType => text().withDefault(const Constant('cash'))();
   IntColumn get initialBalanceIdr => integer().withDefault(const Constant(0))();
   TextColumn get colorHex => text().withDefault(const Constant('#0F766E'))();
+  TextColumn get ownerRole =>
+      text().withDefault(const Constant('Bersama'))(); // 'Suami' | 'Istri' | 'Bersama'
   IntColumn get creditLimitIdr => integer().withDefault(const Constant(0))();
   IntColumn get statementDay => integer().nullable()();
   IntColumn get dueDay => integer().nullable()();
@@ -130,6 +132,7 @@ class Vehicles extends Table {
   TextColumn get plateNumber => text()();
   TextColumn get brandModel => text()();
   IntColumn get year => integer().withDefault(const Constant(2024))();
+  IntColumn get initialOdometerKm => integer().withDefault(const Constant(0))();
   IntColumn get currentOdometerKm => integer().withDefault(const Constant(0))();
   IntColumn get annualTaxDueDate => integer().nullable()();
   IntColumn get fiveYearTaxDueDate => integer().nullable()();
@@ -314,7 +317,7 @@ class AppDatabase extends _$AppDatabase {
   }
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -334,6 +337,18 @@ class AppDatabase extends _$AppDatabase {
         await m.createTable(installmentPlans);
         await m.createTable(installmentPayments);
       }
+      if (from < 3) {
+        await m.addColumn(vehicles, vehicles.initialOdometerKm);
+      }
+      if (from < 4) {
+        await m.addColumn(wallets, wallets.ownerRole);
+        await customStatement(
+          "UPDATE wallets SET owner_role = 'Suami' WHERE id = 'wallet-default-suami'",
+        );
+        await customStatement(
+          "UPDATE wallets SET owner_role = 'Istri' WHERE id = 'wallet-default-istri'",
+        );
+      }
     },
   );
 
@@ -350,6 +365,7 @@ class AppDatabase extends _$AppDatabase {
         walletType: Value('cash'),
         initialBalanceIdr: Value(0),
         colorHex: Value('#0F766E'),
+        ownerRole: Value('Bersama'),
         createdAt: Value(baselineEpoch),
         updatedAt: Value(baselineEpoch),
         hlc: Value(baselineHlc),
@@ -363,6 +379,7 @@ class AppDatabase extends _$AppDatabase {
         walletType: Value('bank'),
         initialBalanceIdr: Value(0),
         colorHex: Value('#1D4ED8'),
+        ownerRole: Value('Suami'),
         createdAt: Value(baselineEpoch),
         updatedAt: Value(baselineEpoch),
         hlc: Value(baselineHlc),
@@ -376,6 +393,7 @@ class AppDatabase extends _$AppDatabase {
         walletType: Value('bank'),
         initialBalanceIdr: Value(0),
         colorHex: Value('#BE185D'),
+        ownerRole: Value('Istri'),
         createdAt: Value(baselineEpoch),
         updatedAt: Value(baselineEpoch),
         hlc: Value(baselineHlc),
@@ -389,6 +407,7 @@ class AppDatabase extends _$AppDatabase {
         walletType: Value('savings'),
         initialBalanceIdr: Value(0),
         colorHex: Value('#7C3AED'),
+        ownerRole: Value('Bersama'),
         createdAt: Value(baselineEpoch),
         updatedAt: Value(baselineEpoch),
         hlc: Value(baselineHlc),
