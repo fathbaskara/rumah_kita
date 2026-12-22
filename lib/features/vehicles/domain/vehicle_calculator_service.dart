@@ -277,18 +277,27 @@ class VehicleCalculatorService {
     int? prevOdo = vehicle.initialOdometerKm > 0
         ? vehicle.initialOdometerKm
         : null;
+    var pendingLitres = 0.0;
 
     for (final current in fuelLogs) {
       final litres = current.fuelLitres ?? 0;
-      if (prevOdo != null && litres > 0 && current.odometerKm > prevOdo) {
+      if (current.odometerKm <= 0) {
+        result[current.id] = null;
+        if (litres > 0) pendingLitres += litres;
+        continue;
+      }
+
+      final totalBurnedLitres = litres + pendingLitres;
+      if (prevOdo != null &&
+          totalBurnedLitres > 0 &&
+          current.odometerKm > prevOdo) {
         final distance = current.odometerKm - prevOdo;
-        result[current.id] = distance / litres;
+        result[current.id] = distance / totalBurnedLitres;
       } else {
         result[current.id] = null;
       }
-      if (current.odometerKm > 0) {
-        prevOdo = current.odometerKm;
-      }
+      prevOdo = current.odometerKm;
+      pendingLitres = 0.0;
     }
 
     return (kmPerLitreByLogId: result, latestOdometerKm: latestOdo);
@@ -327,18 +336,30 @@ class VehicleCalculatorService {
     final trend = <FuelTrendPoint>[];
 
     int? prevOdo = initialOdometerKm > 0 ? initialOdometerKm : null;
+    var pendingLitres = 0.0;
+    var pendingCost = 0;
+
     for (final log in fuelLogs) {
       final litres = log.fuelLitres ?? 0;
       totalFuelSpent += log.totalCostIdr;
       totalLitres += litres;
 
-      if (prevOdo != null && litres > 0 && log.odometerKm > prevOdo) {
+      if (log.odometerKm <= 0) {
+        if (litres > 0) pendingLitres += litres;
+        pendingCost += log.totalCostIdr;
+        continue;
+      }
+
+      final burnedLitres = litres + pendingLitres;
+      final burnedCost = log.totalCostIdr + pendingCost;
+
+      if (prevOdo != null && burnedLitres > 0 && log.odometerKm > prevOdo) {
         final dist = log.odometerKm - prevOdo;
-        final kml = dist / litres;
+        final kml = dist / burnedLitres;
         latestKml = kml;
         measuredDistanceKm += dist;
-        measuredLitres += litres;
-        measuredCostIdr += log.totalCostIdr;
+        measuredLitres += burnedLitres;
+        measuredCostIdr += burnedCost;
         trend.add(
           FuelTrendPoint(
             date: DateTime.fromMillisecondsSinceEpoch(log.serviceDate),
@@ -347,9 +368,9 @@ class VehicleCalculatorService {
           ),
         );
       }
-      if (log.odometerKm > 0) {
-        prevOdo = log.odometerKm;
-      }
+      prevOdo = log.odometerKm;
+      pendingLitres = 0.0;
+      pendingCost = 0;
     }
 
     final avgKml = (measuredDistanceKm > 0 && measuredLitres > 0)

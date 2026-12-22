@@ -31,7 +31,11 @@ Future<void> prayerDailyRolloverCallback() async {
   await prefs.reload();
   final db = AppDatabase();
   try {
-    await PrayerAlarmScheduler.rescheduleAll(db: db, prefs: prefs);
+    await PrayerAlarmScheduler.rescheduleAll(
+      db: db,
+      prefs: prefs,
+      allowNotificationFallback: false,
+    );
   } finally {
     await db.close();
   }
@@ -76,6 +80,25 @@ class PrayerAlarmScheduler {
     } catch (_) {}
   }
 
+  static Future<bool> canDrawOverlays() async {
+    if (defaultTargetPlatform != TargetPlatform.android) return true;
+    try {
+      final res = await _nativeAlarmChannel.invokeMethod<bool>(
+        'canDrawOverlays',
+      );
+      return res ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  static Future<void> openOverlaySettings() async {
+    if (defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      await _nativeAlarmChannel.invokeMethod('openOverlaySettings');
+    } catch (_) {}
+  }
+
   /// Registers the once-per-day background rollover (00:05 local) so alarms
   /// follow each day's new prayer times automatically, even if app is closed.
   static Future<void> registerDailyRollover() async {
@@ -100,6 +123,7 @@ class PrayerAlarmScheduler {
   static Future<void> rescheduleAll({
     required AppDatabase db,
     required SharedPreferences prefs,
+    bool allowNotificationFallback = true,
   }) async {
     await _ensureInit();
     final profile = DeviceProfileStore(prefs).load();
@@ -157,7 +181,7 @@ class PrayerAlarmScheduler {
       }
     }
 
-    if (!scheduledNatively) {
+    if (!scheduledNatively && allowNotificationFallback) {
       for (final item in nativeItems) {
         final fireAt = DateTime.fromMillisecondsSinceEpoch(
           item['triggerAtMs'] as int,

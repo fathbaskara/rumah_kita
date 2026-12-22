@@ -334,18 +334,18 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
                             ),
                             const SizedBox(height: 14),
 
-                            // 2D Interactive Bike/Car Point Illustration
+                            // Component Status Icon Grid
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 Text(
-                                  'Peta Titik 2D (${activeVehicle.vehicleType == 'bike' ? 'Motor' : 'Mobil'})',
+                                  'Status Komponen (${activeVehicle.vehicleType == 'bike' ? 'Motor' : 'Mobil'})',
                                   style: theme.textTheme.titleSmall?.copyWith(
                                     fontWeight: FontWeight.w800,
                                   ),
                                 ),
                                 const Text(
-                                  'Ketuk titik komponen',
+                                  'Ketuk ikon untuk detail',
                                   style: TextStyle(
                                     fontSize: 12,
                                     color: Colors.grey,
@@ -361,47 +361,6 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
                               onSelectPoint: (pt) {
                                 setState(() => _selectedPointFilter = pt);
                               },
-                            ),
-                            const SizedBox(height: 10),
-
-                            // Outside Fixed Points: "Lainnya" chip + Quick filter chips
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                FilterChip(
-                                  avatar: Icon(
-                                    Icons.more_horiz_rounded,
-                                    size: 18,
-                                    color: Vehicle2DIllustration.colorForHealth(
-                                      otherSnap?.health ??
-                                          ComponentHealthLevel.neutral,
-                                    ),
-                                  ),
-                                  label: const Text(
-                                    'Kategori Lainnya (Di Luar Titik)',
-                                  ),
-                                  selected: _selectedPointFilter == 'other',
-                                  onSelected: (sel) {
-                                    setState(() {
-                                      _selectedPointFilter = sel
-                                          ? 'other'
-                                          : null;
-                                    });
-                                  },
-                                ),
-                                ActionChip(
-                                  avatar: const Icon(Icons.add, size: 16),
-                                  label: const Text('Catat Lainnya'),
-                                  onPressed: () => _showMaintenanceSheet(
-                                    context,
-                                    vehicleRepo,
-                                    activeVehicle!,
-                                    wallets,
-                                    initialPointKey: 'other',
-                                  ),
-                                ),
-                              ],
                             ),
 
                             // Focused Point Detail Card when user taps a 2D pin or 'other'
@@ -1004,11 +963,9 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
     VehicleLog? existing,
   }) async {
     final odoCtrl = TextEditingController(
-      text: existing != null
+      text: existing != null && existing.odometerKm > 0
           ? existing.odometerKm.toString()
-          : (vehicle.currentOdometerKm > 0
-                ? vehicle.currentOdometerKm.toString()
-                : ''),
+          : '',
     );
     final litresCtrl = TextEditingController(
       text: existing?.fuelLitres != null
@@ -1031,6 +988,7 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
     var serviceDate = existing != null
         ? DateTime.fromMillisecondsSinceEpoch(existing.serviceDate)
         : DateTime.now();
+    var lastEditedTotal = false;
 
     void recalcTotalFromLitres() {
       final l = IdFormatters.parseDecimal(litresCtrl.text);
@@ -1092,12 +1050,14 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
                   TextField(
                     controller: odoCtrl,
                     keyboardType: TextInputType.number,
-                    autofocus: true,
                     onChanged: (_) => setLocal(() {}),
-                    decoration: const InputDecoration(
-                      labelText: 'Odometer Saat Ini (km)',
+                    decoration: InputDecoration(
+                      labelText: 'Odometer Saat Ini (opsional)',
+                      hintText: vehicle.currentOdometerKm > 0
+                          ? 'Terakhir: ${IdFormatters.km(vehicle.currentOdometerKm)}'
+                          : 'Boleh dikosongkan',
                       suffixText: 'km',
-                      border: OutlineInputBorder(),
+                      border: const OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -1109,7 +1069,11 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
                           keyboardType: TextInputType.number,
                           inputFormatters: [IdrCurrencyInputFormatter()],
                           onChanged: (_) {
-                            recalcTotalFromLitres();
+                            if (lastEditedTotal) {
+                              recalcLitresFromTotal();
+                            } else {
+                              recalcTotalFromLitres();
+                            }
                             setLocal(() {});
                           },
                           decoration: const InputDecoration(
@@ -1127,6 +1091,7 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
                             decimal: true,
                           ),
                           onChanged: (_) {
+                            lastEditedTotal = false;
                             recalcTotalFromLitres();
                             setLocal(() {});
                           },
@@ -1145,6 +1110,7 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
                     keyboardType: TextInputType.number,
                     inputFormatters: [IdrCurrencyInputFormatter()],
                     onChanged: (_) {
+                      lastEditedTotal = true;
                       recalcLitresFromTotal();
                       setLocal(() {});
                     },
@@ -1237,11 +1203,11 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
                       final odo = IdFormatters.parseDigits(odoCtrl.text);
                       final litres = IdFormatters.parseDecimal(litresCtrl.text);
                       final cost = IdFormatters.parseDigits(totalCostCtrl.text);
-                      if (odo <= 0 || litres <= 0) {
+                      if (litres <= 0 && cost <= 0) {
                         ScaffoldMessenger.of(ctx).showSnackBar(
                           const SnackBar(
                             content: Text(
-                              'Isi odometer saat ini dan jumlah liter BBM.',
+                              'Isi jumlah liter atau total bayar BBM.',
                             ),
                           ),
                         );
@@ -1254,7 +1220,7 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
                         componentPoint: 'fuel',
                         serviceDate: serviceDate,
                         odometerKm: odo,
-                        fuelLitres: litres,
+                        fuelLitres: litres > 0 ? litres : null,
                         pricePerLitreIdr: IdFormatters.parseDigits(
                           pricePerLitreCtrl.text,
                         ),

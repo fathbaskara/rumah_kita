@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -22,14 +23,35 @@ import androidx.core.app.NotificationCompat
 class PrayerAlarmService : Service() {
     private var mediaPlayer: MediaPlayer? = null
     private var vibrator: Vibrator? = null
+    private var wakeLock: PowerManager.WakeLock? = null
     private val autoStopHandler = Handler(Looper.getMainLooper())
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_SNOOZE -> {
+                val title = intent.getStringExtra("title") ?: "Alarm Sholat"
+                val body = intent.getStringExtra("body") ?: "Waktunya bersiap untuk sholat"
+                val sound = intent.getBooleanExtra("sound", true)
+                val vibrate = intent.getBooleanExtra("vibrate", true)
+                val cleanTitle = if (title.endsWith("(Tunda)")) title else "$title (Tunda)"
+                PrayerAlarmStore.scheduleSingle(
+                    context = this,
+                    id = 9901,
+                    triggerAtMs = System.currentTimeMillis() + 5 * 60 * 1000L,
+                    title = cleanTitle,
+                    body = body,
+                    sound = sound,
+                    vibrate = vibrate
+                )
+                stopSelf()
+                return START_NOT_STICKY
+            }
         }
 
         val title = intent?.getStringExtra("title") ?: "Alarm Sholat"
@@ -37,10 +59,15 @@ class PrayerAlarmService : Service() {
         val sound = intent?.getBooleanExtra("sound", true) ?: true
         val vibrate = intent?.getBooleanExtra("vibrate", true) ?: true
 
+        acquireWakeLock()
         ensureChannel()
 
         val fullScreenIntent = Intent(this, PrayerAlarmActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_NO_USER_ACTION
+            )
             putExtra("title", title)
             putExtra("body", body)
             putExtra("sound", sound)
@@ -63,6 +90,20 @@ class PrayerAlarmService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val snoozeIntent = Intent(this, PrayerAlarmService::class.java).apply {
+            action = ACTION_SNOOZE
+            putExtra("title", title)
+            putExtra("body", body)
+            putExtra("sound", sound)
+            putExtra("vibrate", vibrate)
+        }
+        val snoozePi = PendingIntent.getService(
+            this,
+            2003,
+            snoozeIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
@@ -71,13 +112,16 @@ class PrayerAlarmService : Service() {
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
+            .setContentIntent(fullScreenPi)
+            .setDeleteIntent(stopPi)
             .setFullScreenIntent(fullScreenPi, true)
             .addAction(0, "Matikan", stopPi)
+            .addAction(0, "Tunda 5 Mnt", snoozePi)
             .build()
 
         startForeground(NOTIF_ID, notification)
 
-        // Launch full-screen Activity directly when allowed
+        // Launch full-screen Activity directly when allowed (e.g., overlay granted or foreground)
         try {
             startActivity(fullScreenIntent)
         } catch (_: Exception) {
@@ -91,6 +135,21 @@ class PrayerAlarmService : Service() {
         autoStopHandler.postDelayed({ stopSelf() }, 120_000L)
 
         return START_NOT_STICKY
+    }
+
+    private fun acquireWakeLock() {
+        try {
+            if (wakeLock?.isHeld == true) return
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "rumahkita:PrayerAlarmWakeLock"
+            ).apply {
+                setReferenceCounted(false)
+                acquire(120_000L)
+            }
+        } catch (_: Exception) {
+        }
     }
 
     private fun startAlarmAudio() {
@@ -164,6 +223,19 @@ class PrayerAlarmService : Service() {
             vibrator?.cancel()
         } catch (_: Exception) {
         }
+        try {
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+            }
+        } catch (_: Exception) {
+        }
+        wakeLock = null
+
+        sendBroadcast(
+            Intent(ACTION_ALARM_STOPPED).apply {
+                setPackage(packageName)
+            }
+        )
         super.onDestroy()
     }
 
@@ -171,5 +243,7 @@ class PrayerAlarmService : Service() {
         const val CHANNEL_ID = "prayer_native_alarm_v2"
         const val NOTIF_ID = 42001
         const val ACTION_STOP = "id.rumahkita.ACTION_STOP_ALARM"
+        const val ACTION_SNOOZE = "id.rumahkita.ACTION_SNOOZE_ALARM"
+        const val ACTION_ALARM_STOPPED = "id.rumahkita.ACTION_PRAYER_ALARM_STOPPED"
     }
 }

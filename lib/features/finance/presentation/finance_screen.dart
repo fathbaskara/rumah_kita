@@ -6,6 +6,7 @@ import '../../../core/providers/app_providers.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../database/app_database.dart';
 import '../data/finance_repository.dart';
+import 'widgets/expense_breakdown_sheet.dart';
 
 class FinanceScreen extends ConsumerStatefulWidget {
   const FinanceScreen({super.key});
@@ -17,6 +18,7 @@ class FinanceScreen extends ConsumerStatefulWidget {
 class _FinanceScreenState extends ConsumerState<FinanceScreen> {
   late DateTime _selectedMonth;
   String _authorFilter = 'Semua'; // 'Semua' | 'Suami' | 'Istri'
+  String? _categoryFilter;
 
   @override
   void initState() {
@@ -32,7 +34,53 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
         _selectedMonth.month + delta,
         1,
       );
+      _categoryFilter = null;
     });
+  }
+
+  void _openExpenseBreakdownDetail({
+    required BuildContext context,
+    required FinanceRepository repo,
+    required List<WalletWithBalance> wallets,
+    required Map<String, String> walletMap,
+    required Map<String, int> byCategory,
+    required int totalExpense,
+    required List<FinanceTransaction> txs,
+    required bool isReadOnlyPartnerTab,
+    required String profileRole,
+    String? initialCategory,
+  }) {
+    final expenseTxs = txs
+        .where(
+          (t) => t.type == 'expense' && t.linkedSourceType != 'credit_repayment',
+        )
+        .toList();
+    final filterLabel = _authorFilter == 'Semua' ? 'Gabungan' : _authorFilter;
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => ExpenseBreakdownSheet(
+        monthLabel: IdFormatters.monthYear(_selectedMonth),
+        authorFilterLabel: filterLabel,
+        byCategory: byCategory,
+        totalExpense: totalExpense,
+        expenseTransactions: expenseTxs,
+        walletMap: walletMap,
+        initialCategory: initialCategory,
+        canModifyTx: (tx) =>
+            !isReadOnlyPartnerTab &&
+            tx.authorName.toLowerCase().contains(profileRole.toLowerCase()),
+        onEditTx: (tx) => _showTransactionSheet(
+          context,
+          repo,
+          wallets.map((e) => e.wallet).toList(),
+          existing: tx,
+        ),
+        onFilterCategory: (cat) => setState(() => _categoryFilter = cat),
+      ),
+    );
   }
 
   @override
@@ -182,7 +230,10 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                     ],
                     selected: {_authorFilter},
                     onSelectionChanged: (s) {
-                      setState(() => _authorFilter = s.first);
+                      setState(() {
+                        _authorFilter = s.first;
+                        _categoryFilter = null;
+                      });
                     },
                   ),
                   const SizedBox(height: 14),
@@ -484,47 +535,95 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                     _CategoryBreakdownCard(
                       byCategory: byCategory,
                       totalExpense: monthExpense,
+                      onTapOverall: () => _openExpenseBreakdownDetail(
+                        context: context,
+                        repo: repo,
+                        wallets: wallets,
+                        walletMap: walletMap,
+                        byCategory: byCategory,
+                        totalExpense: monthExpense,
+                        txs: txs,
+                        isReadOnlyPartnerTab: isReadOnlyPartnerTab,
+                        profileRole: profile.role,
+                      ),
+                      onTapCategory: (cat) => _openExpenseBreakdownDetail(
+                        context: context,
+                        repo: repo,
+                        wallets: wallets,
+                        walletMap: walletMap,
+                        byCategory: byCategory,
+                        totalExpense: monthExpense,
+                        txs: txs,
+                        isReadOnlyPartnerTab: isReadOnlyPartnerTab,
+                        profileRole: profile.role,
+                        initialCategory: cat,
+                      ),
                     ),
                   ],
 
                   const SizedBox(height: 18),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        'Riwayat Kronologis (${txs.length})',
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-
-                  if (txs.isEmpty)
-                    Card(
-                      elevation: 0,
-                      color: theme.colorScheme.surfaceContainerLow,
-                      child: const Padding(
-                        padding: EdgeInsets.all(28),
-                        child: Column(
-                          children: [
-                            Icon(
-                              Icons.receipt_long_outlined,
-                              size: 42,
-                              color: Colors.grey,
-                            ),
-                            SizedBox(height: 10),
-                            Text(
-                              'Belum ada catatan pemasukan atau pengeluaran pada bulan ini.',
-                              textAlign: TextAlign.center,
-                            ),
-                          ],
-                        ),
-                      ),
-                    )
-                  else
-                    ...txs.map((tx) {
+                  Builder(
+                    builder: (context) {
+                      final displayedTxs = _categoryFilter == null
+                          ? txs
+                          : txs
+                              .where((t) => t.category == _categoryFilter)
+                              .toList();
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'Riwayat Kronologis (${displayedTxs.length})',
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              if (_categoryFilter != null)
+                                InputChip(
+                                  label: Text(
+                                    _categoryFilter!,
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                  avatar: const Icon(
+                                    Icons.filter_list,
+                                    size: 16,
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                  onDeleted: () =>
+                                      setState(() => _categoryFilter = null),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          if (displayedTxs.isEmpty)
+                            Card(
+                              elevation: 0,
+                              color: theme.colorScheme.surfaceContainerLow,
+                              child: Padding(
+                                padding: const EdgeInsets.all(28),
+                                child: Column(
+                                  children: [
+                                    const Icon(
+                                      Icons.receipt_long_outlined,
+                                      size: 42,
+                                      color: Colors.grey,
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Text(
+                                      _categoryFilter != null
+                                          ? 'Tidak ada transaksi pada kategori "$_categoryFilter".'
+                                          : 'Belum ada catatan pemasukan atau pengeluaran pada bulan ini.',
+                                      textAlign: TextAlign.center,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            )
+                          else
+                            ...displayedTxs.map((tx) {
                       final isIncome = tx.type == 'income';
                       final isVehicleLinked =
                           tx.linkedSourceType == 'vehicle_log';
@@ -694,6 +793,10 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                         ),
                       );
                     }),
+                        ],
+                      );
+                    },
+                  ),
                 ],
               );
             },
@@ -1685,44 +1788,67 @@ class _AuthorBadge extends StatelessWidget {
 class _CategoryBreakdownCard extends StatelessWidget {
   final Map<String, int> byCategory;
   final int totalExpense;
+  final VoidCallback onTapOverall;
+  final ValueChanged<String> onTapCategory;
 
   const _CategoryBreakdownCard({
     required this.byCategory,
     required this.totalExpense,
+    required this.onTapOverall,
+    required this.onTapCategory,
   });
-
-  static const _palette = [
-    Color(0xFF0F766E),
-    Color(0xFF2563EB),
-    Color(0xFFD97706),
-    Color(0xFFDC2626),
-    Color(0xFF7C3AED),
-    Color(0xFFDB2777),
-    Color(0xFF059669),
-  ];
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final sorted = byCategory.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
     final top = sorted.take(6).toList();
+    final remainingCount = sorted.length - top.length;
 
     return Card(
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+        side: BorderSide(color: theme.colorScheme.outlineVariant),
       ),
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'Proporsi Pengeluaran',
-              style: Theme.of(
-                context,
-              ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: onTapOverall,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Proporsi Pengeluaran',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      'Lihat Detail (${sorted.length})',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: theme.colorScheme.primary,
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    Icon(
+                      Icons.chevron_right,
+                      size: 18,
+                      color: theme.colorScheme.primary,
+                    ),
+                  ],
+                ),
+              ),
             ),
             const SizedBox(height: 12),
             Row(
@@ -1734,6 +1860,18 @@ class _CategoryBreakdownCard extends StatelessWidget {
                     PieChartData(
                       centerSpaceRadius: 26,
                       sectionsSpace: 2,
+                      pieTouchData: PieTouchData(
+                        touchCallback: (event, response) {
+                          if (event is! FlTapUpEvent) return;
+                          final idx =
+                              response?.touchedSection?.touchedSectionIndex;
+                          if (idx != null && idx >= 0 && idx < top.length) {
+                            onTapCategory(top[idx].key);
+                          } else {
+                            onTapOverall();
+                          }
+                        },
+                      ),
                       sections: List.generate(top.length, (i) {
                         final entry = top[i];
                         final pct = totalExpense > 0
@@ -1741,7 +1879,8 @@ class _CategoryBreakdownCard extends StatelessWidget {
                             : 0.0;
                         return PieChartSectionData(
                           value: entry.value.toDouble(),
-                          color: _palette[i % _palette.length],
+                          color: kExpenseChartPalette[
+                              i % kExpenseChartPalette.length],
                           radius: 26,
                           showTitle: pct >= 14,
                           title: '${pct.round()}%',
@@ -1761,35 +1900,43 @@ class _CategoryBreakdownCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: List.generate(top.length, (i) {
                       final entry = top[i];
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 2.5),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 10,
-                              height: 10,
-                              decoration: BoxDecoration(
-                                color: _palette[i % _palette.length],
-                                shape: BoxShape.circle,
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(6),
+                        onTap: () => onTapCategory(entry.key),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 3,
+                            horizontal: 2,
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 10,
+                                height: 10,
+                                decoration: BoxDecoration(
+                                  color: kExpenseChartPalette[
+                                      i % kExpenseChartPalette.length],
+                                  shape: BoxShape.circle,
+                                ),
                               ),
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                entry.key,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 12),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  entry.key,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 12),
+                                ),
                               ),
-                            ),
-                            Text(
-                              IdFormatters.rupiah(entry.value),
-                              style: const TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
+                              Text(
+                                IdFormatters.rupiah(entry.value),
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       );
                     }),
@@ -1797,6 +1944,29 @@ class _CategoryBreakdownCard extends StatelessWidget {
                 ),
               ],
             ),
+            if (remainingCount > 0) ...[
+              const SizedBox(height: 8),
+              InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: onTapOverall,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        '+$remainingCount kategori lainnya — ketuk untuk lihat semua',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: theme.colorScheme.primary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),

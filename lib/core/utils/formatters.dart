@@ -49,11 +49,36 @@ class IdFormatters {
   }
 
   static double parseDecimal(String raw) {
-    final normalized = raw.trim().replaceAll('.', '').replaceAll(',', '.');
-    if (normalized.isEmpty) return 0;
-    return double.tryParse(normalized) ??
-        double.tryParse(raw.trim().replaceAll(',', '.')) ??
-        0;
+    final s = raw.trim().replaceAll(' ', '');
+    if (s.isEmpty) return 0;
+
+    final hasDot = s.contains('.');
+    final hasComma = s.contains(',');
+
+    String normalized;
+    if (hasDot && hasComma) {
+      if (s.lastIndexOf(',') > s.lastIndexOf('.')) {
+        // Indonesian format: 1.250,50
+        normalized = s.replaceAll('.', '').replaceAll(',', '.');
+      } else {
+        // US format: 1,250.50
+        normalized = s.replaceAll(',', '');
+      }
+    } else if (hasComma) {
+      // Comma decimal: 4,25
+      final commaCount = ','.allMatches(s).length;
+      normalized = commaCount > 1
+          ? s.replaceAll(',', '')
+          : s.replaceAll(',', '.');
+    } else if (hasDot) {
+      // Dot decimal (e.g. 4.25, 0.50) vs multiple thousand dots (1.250.000)
+      final dotCount = '.'.allMatches(s).length;
+      normalized = dotCount > 1 ? s.replaceAll('.', '') : s;
+    } else {
+      normalized = s;
+    }
+
+    return double.tryParse(normalized) ?? 0;
   }
 
   static String km(int odometerKm) => '${_idrNumber.format(odometerKm)} km';

@@ -57,6 +57,24 @@ class MainActivity : FlutterActivity() {
                         }
                         result.success(true)
                     }
+                    "canDrawOverlays" -> {
+                        val allowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            Settings.canDrawOverlays(this)
+                        } else {
+                            true
+                        }
+                        result.success(allowed)
+                    }
+                    "openOverlaySettings" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            val intent = Intent(
+                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:$packageName")
+                            )
+                            startActivity(intent)
+                        }
+                        result.success(true)
+                    }
                     else -> result.notImplemented()
                 }
             }

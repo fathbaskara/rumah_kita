@@ -2,8 +2,10 @@ package id.rumahkita.rumah_kita
 
 import android.app.Activity
 import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -16,6 +18,21 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 class PrayerAlarmActivity : Activity() {
+    private lateinit var titleView: TextView
+    private lateinit var bodyView: TextView
+    private var alarmTitle: String = "Alarm Sholat"
+    private var alarmBody: String = "Waktunya bersiap untuk sholat"
+    private var alarmSound: Boolean = true
+    private var alarmVibrate: Boolean = true
+
+    private val stopReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == PrayerAlarmService.ACTION_ALARM_STOPPED) {
+                finish()
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -34,10 +51,7 @@ class PrayerAlarmActivity : Activity() {
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        val title = intent.getStringExtra("title") ?: "Alarm Sholat"
-        val body = intent.getStringExtra("body") ?: "Waktunya bersiap untuk sholat"
-        val sound = intent.getBooleanExtra("sound", true)
-        val vibrate = intent.getBooleanExtra("vibrate", true)
+        readIntentExtras(intent)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -55,8 +69,8 @@ class PrayerAlarmActivity : Activity() {
             letterSpacing = 0.14f
         }
 
-        val titleView = TextView(this).apply {
-            text = title
+        titleView = TextView(this).apply {
+            text = alarmTitle
             setTextColor(Color.WHITE)
             textSize = 34f
             typeface = Typeface.DEFAULT_BOLD
@@ -64,8 +78,8 @@ class PrayerAlarmActivity : Activity() {
             setPadding(0, 48, 0, 16)
         }
 
-        val bodyView = TextView(this).apply {
-            text = body
+        bodyView = TextView(this).apply {
+            text = alarmBody
             setTextColor(Color.parseColor("#CBD5E1"))
             textSize = 18f
             gravity = Gravity.CENTER
@@ -118,14 +132,15 @@ class PrayerAlarmActivity : Activity() {
             setOnClickListener {
                 stopService(Intent(this@PrayerAlarmActivity, PrayerAlarmService::class.java))
                 val triggerAt = System.currentTimeMillis() + 5 * 60 * 1000L
+                val cleanTitle = if (alarmTitle.endsWith("(Tunda)")) alarmTitle else "$alarmTitle (Tunda)"
                 PrayerAlarmStore.scheduleSingle(
                     context = this@PrayerAlarmActivity,
                     id = 9901,
                     triggerAtMs = triggerAt,
-                    title = "$title (Tunda)",
-                    body = body,
-                    sound = sound,
-                    vibrate = vibrate
+                    title = cleanTitle,
+                    body = alarmBody,
+                    sound = alarmSound,
+                    vibrate = alarmVibrate
                 )
                 finish()
             }
@@ -139,5 +154,38 @@ class PrayerAlarmActivity : Activity() {
         root.addView(snoozeBtn)
 
         setContentView(root)
+
+        val filter = IntentFilter(PrayerAlarmService.ACTION_ALARM_STOPPED)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(stopReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(stopReceiver, filter)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        if (intent != null) {
+            setIntent(intent)
+            readIntentExtras(intent)
+            titleView.text = alarmTitle
+            bodyView.text = alarmBody
+        }
+    }
+
+    private fun readIntentExtras(intent: Intent?) {
+        alarmTitle = intent?.getStringExtra("title") ?: "Alarm Sholat"
+        alarmBody = intent?.getStringExtra("body") ?: "Waktunya bersiap untuk sholat"
+        alarmSound = intent?.getBooleanExtra("sound", true) ?: true
+        alarmVibrate = intent?.getBooleanExtra("vibrate", true) ?: true
+    }
+
+    override fun onDestroy() {
+        try {
+            unregisterReceiver(stopReceiver)
+        } catch (_: Exception) {
+        }
+        super.onDestroy()
     }
 }

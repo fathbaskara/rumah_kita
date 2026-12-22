@@ -574,4 +574,55 @@ Berikut hasil konversi data Anda:
     expect(wallet.name, 'Rekening Suami Updated');
     expect(wallet.ownerRole, 'Suami');
   });
+
+  test('parseDecimal handles dot & comma decimals; optional odometer accumulates pending litres', () async {
+    expect(IdFormatters.parseDecimal('4.25'), closeTo(4.25, 0.0001));
+    expect(IdFormatters.parseDecimal('4,25'), closeTo(4.25, 0.0001));
+    expect(IdFormatters.parseDecimal('4.00'), closeTo(4.0, 0.0001));
+    expect(IdFormatters.parseDecimal('0.5'), closeTo(0.5, 0.0001));
+    expect(IdFormatters.parseDecimal('1.250,50'), closeTo(1250.5, 0.0001));
+    expect(IdFormatters.parseDecimal('1,250.50'), closeTo(1250.5, 0.0001));
+    expect(IdFormatters.parseDecimal('1.250.000'), closeTo(1250000.0, 0.0001));
+
+    final a = Phone('hpsuami', 'Suami');
+    final vid = await a.vehicles.saveVehicle(
+      name: 'Vario',
+      vehicleType: 'bike',
+      plateNumber: 'B1',
+      brandModel: 'Honda',
+      year: 2024,
+      initialOdometerKm: 10000,
+      currentOdometerKm: 10000,
+    );
+
+    // Fill-up with omitted odometer (odometerKm = 0) -> 3.0 L burned
+    final fNoOdo = await a.vehicles.saveVehicleLog(
+      vehicleId: vid,
+      logType: 'fuel',
+      componentPoint: 'fuel',
+      serviceDate: DateTime(2026, 12, 12),
+      odometerKm: 0,
+      fuelLitres: 3.0,
+      totalCostIdr: 30000,
+    );
+    var v = await (a.db.select(a.db.vehicles)..where((x) => x.id.equals(vid))).getSingle();
+    expect(v.currentOdometerKm, 10000);
+    final logNoOdo = await (a.db.select(a.db.vehicleLogs)..where((l) => l.id.equals(fNoOdo))).getSingle();
+    expect(logNoOdo.calculatedKmPerLitre, isNull);
+
+    // Next fill-up at 10280 km with 4.0 L -> total burned = 3.0 + 4.0 = 7.0 L => 280 / 7.0 = 40.0 km/L
+    final fNext = await a.vehicles.saveVehicleLog(
+      vehicleId: vid,
+      logType: 'fuel',
+      componentPoint: 'fuel',
+      serviceDate: DateTime(2026, 12, 13),
+      odometerKm: 10280,
+      fuelLitres: 4.0,
+      totalCostIdr: 40000,
+    );
+    final logNext = await (a.db.select(a.db.vehicleLogs)..where((l) => l.id.equals(fNext))).getSingle();
+    expect(logNext.calculatedKmPerLitre, closeTo(40.0, 0.001));
+    v = await (a.db.select(a.db.vehicles)..where((x) => x.id.equals(vid))).getSingle();
+    expect(v.currentOdometerKm, 10280);
+  });
 }

@@ -21,15 +21,37 @@ class PrayerScreen extends ConsumerStatefulWidget {
   ConsumerState<PrayerScreen> createState() => _PrayerScreenState();
 }
 
-class _PrayerScreenState extends ConsumerState<PrayerScreen> {
+class _PrayerScreenState extends ConsumerState<PrayerScreen>
+    with WidgetsBindingObserver {
   Timer? _ticker;
   DateTime _now = DateTime.now();
+  bool _canFullScreen = true;
+  bool _canOverlay = true;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted && widget.isActive) setState(() => _now = DateTime.now());
+    });
+    _refreshPermissions();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshPermissions();
+    }
+  }
+
+  Future<void> _refreshPermissions() async {
+    final fs = await PrayerAlarmScheduler.canUseFullScreenIntent();
+    final ov = await PrayerAlarmScheduler.canDrawOverlays();
+    if (!mounted) return;
+    setState(() {
+      _canFullScreen = fs;
+      _canOverlay = ov;
     });
   }
 
@@ -38,11 +60,13 @@ class _PrayerScreenState extends ConsumerState<PrayerScreen> {
     super.didUpdateWidget(oldWidget);
     if (!oldWidget.isActive && widget.isActive) {
       setState(() => _now = DateTime.now());
+      _refreshPermissions();
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();
     super.dispose();
   }
@@ -259,6 +283,88 @@ class _PrayerScreenState extends ConsumerState<PrayerScreen> {
                 },
               ),
               const SizedBox(height: 16),
+              if (!_canFullScreen || !_canOverlay) ...[
+                Card(
+                  elevation: 0,
+                  color: theme.colorScheme.errorContainer.withValues(alpha: 0.45),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(
+                      color: theme.colorScheme.error.withValues(alpha: 0.4),
+                    ),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.warning_amber_rounded,
+                              size: 18,
+                              color: theme.colorScheme.error,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              'Izin Alarm Layar Penuh Belum Lengkap',
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                color: theme.colorScheme.error,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        const Text(
+                          'Aktifkan izin di bawah agar alarm langsung memblokir layar penuh (bukan hanya notifikasi).',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                        const SizedBox(height: 8),
+                        if (!_canFullScreen)
+                          Row(
+                            children: [
+                              const Expanded(
+                                child: Text(
+                                  '• Notifikasi Layar Penuh (Lockscreen)',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: () => PrayerAlarmScheduler
+                                    .openFullScreenIntentSettings(),
+                                child: const Text('Aktifkan'),
+                              ),
+                            ],
+                          ),
+                        if (!_canOverlay)
+                          Row(
+                            children: [
+                              const Expanded(
+                                child: Text(
+                                  '• Tampil di Atas Aplikasi (Saat Layar Nyala)',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: () =>
+                                    PrayerAlarmScheduler.openOverlaySettings(),
+                                child: const Text('Aktifkan'),
+                              ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
               Text(
                 'Alarm per Waktu Sholat',
                 style: theme.textTheme.titleSmall?.copyWith(
@@ -346,18 +452,24 @@ class _PrayerScreenState extends ConsumerState<PrayerScreen> {
               }),
               OutlinedButton.icon(
                 onPressed: () async {
-                  final canFs =
-                      await PrayerAlarmScheduler.canUseFullScreenIntent();
-                  if (!canFs && context.mounted) {
+                  await _refreshPermissions();
+                  if (!_canFullScreen && context.mounted) {
                     _snack(
                       'Aktifkan izin "Notifikasi Layar Penuh" agar alarm tampil penuh di lockscreen.',
                     );
                     await PrayerAlarmScheduler.openFullScreenIntentSettings();
                     return;
                   }
+                  if (!_canOverlay && context.mounted) {
+                    _snack(
+                      'Aktifkan "Tampil di Atas Aplikasi" agar alarm muncul penuh saat layar menyala.',
+                    );
+                    await PrayerAlarmScheduler.openOverlaySettings();
+                    return;
+                  }
                   await PrayerAlarmScheduler.testNativeAlarmIn5Seconds();
                   _snack(
-                    'Alarm layar penuh akan berbunyi 5 detik lagi. Coba kunci layar HP Anda!',
+                    'Alarm layar penuh akan berbunyi 5 detik lagi (coba saat layar terkunci atau menyala).',
                   );
                 },
                 icon: const Icon(Icons.alarm_on_rounded),
