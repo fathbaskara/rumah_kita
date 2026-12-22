@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart' show OrderingTerm;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rumah_kita/core/services/app_update_service.dart';
 import 'package:rumah_kita/core/sync/hlc_clock.dart';
 import 'package:rumah_kita/core/utils/formatters.dart';
 import 'package:rumah_kita/database/app_database.dart';
@@ -624,5 +625,43 @@ Berikut hasil konversi data Anda:
     expect(logNext.calculatedKmPerLitre, closeTo(40.0, 0.001));
     v = await (a.db.select(a.db.vehicles)..where((x) => x.id.equals(vid))).getSingle();
     expect(v.currentOdometerKm, 10280);
+  });
+
+  test('AppUpdateService compares versions and parses GitHub release APK asset', () {
+    expect(AppUpdateService.compareVersions('v1.3.2', '1.3.1'), greaterThan(0));
+    expect(AppUpdateService.compareVersions('v1.3.1', '1.3.1'), 0);
+    expect(AppUpdateService.compareVersions('v1.3.0', '1.3.1'), lessThan(0));
+    expect(AppUpdateService.compareVersions('v2.0.0', '1.9.9'), greaterThan(0));
+
+    const sampleJson = '''
+    {
+      "tag_name": "v1.3.2",
+      "html_url": "https://github.com/fathbaskara/rumah_kita/releases/tag/v1.3.2",
+      "body": "Perbaikan alarm dan laporan.",
+      "assets": [
+        {
+          "name": "RumahKita-v1.3.2.apk",
+          "browser_download_url": "https://github.com/fathbaskara/rumah_kita/releases/download/v1.3.2/RumahKita-v1.3.2.apk"
+        }
+      ]
+    }
+    ''';
+
+    final res = AppUpdateService.parseReleaseJson(
+      body: sampleJson,
+      currentVersion: '1.3.1',
+    );
+    expect(res.hasUpdate, true);
+    expect(res.latestTag, 'v1.3.2');
+    expect(
+      res.apkDownloadUrl,
+      'https://github.com/fathbaskara/rumah_kita/releases/download/v1.3.2/RumahKita-v1.3.2.apk',
+    );
+
+    final same = AppUpdateService.parseReleaseJson(
+      body: sampleJson,
+      currentVersion: '1.3.2',
+    );
+    expect(same.hasUpdate, false);
   });
 }

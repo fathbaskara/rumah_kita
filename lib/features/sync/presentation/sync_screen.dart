@@ -13,6 +13,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/providers/app_providers.dart';
+import '../../../core/services/app_update_service.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../database/app_database.dart';
 import '../../assets/data/asset_repository.dart';
@@ -57,6 +58,8 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
   List<DiscoveredPeer> _peers = const [];
   final _ipCtrl = TextEditingController();
   StreamSubscription<String>? _eventSub;
+  String _appVersion = kFallbackAppVersion;
+  bool _checkingUpdate = false;
 
   String? get _ip => _ips.isNotEmpty ? _ips.first : null;
 
@@ -64,6 +67,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
   void initState() {
     super.initState();
     _refreshIps();
+    _loadVersion();
     final svc = ref.read(lanSyncServiceProvider);
     svc.onHostSynced = (peerName, peerRole, merged) {
       _logHistory(peerName, peerRole, merged, 'wifi_host');
@@ -76,6 +80,97 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
   Future<void> _refreshIps() async {
     final ips = await LanSyncService.localIps();
     if (mounted) setState(() => _ips = ips);
+  }
+
+  Future<void> _loadVersion() async {
+    final v = await AppUpdateService.getCurrentVersion();
+    if (mounted) setState(() => _appVersion = v);
+  }
+
+  Future<void> _checkForUpdates() async {
+    if (_checkingUpdate) return;
+    setState(() => _checkingUpdate = true);
+    try {
+      final res = await AppUpdateService.checkLatestRelease(
+        currentVersionOverride: _appVersion,
+      );
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(
+            res.errorMessage != null
+                ? 'Info Pembaruan'
+                : (res.hasUpdate
+                    ? 'Versi Baru Tersedia (${res.latestTag})'
+                    : 'Aplikasi Sudah Terbaru'),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Versi terpasang: v${res.currentVersion}',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 8),
+                if (res.errorMessage != null)
+                  Text(res.errorMessage!)
+                else if (res.hasUpdate) ...[
+                  const Text(
+                    'Anda dapat mengunduh APK versi terbaru langsung dari halaman GitHub Releases:',
+                  ),
+                  if (res.releaseNotes != null &&
+                      res.releaseNotes!.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Theme.of(ctx).colorScheme.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        res.releaseNotes!,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ],
+                ] else
+                  Text(
+                    'Anda sudah menggunakan versi terbaru (${res.latestTag ?? 'v${res.currentVersion}'}).',
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Tutup'),
+            ),
+            TextButton(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                await AppUpdateService.openReleasesPage(res.releaseUrl);
+              },
+              child: const Text('Halaman Rilis'),
+            ),
+            if (res.hasUpdate && res.apkDownloadUrl != null)
+              FilledButton.icon(
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  await AppUpdateService.openReleasesPage(res.apkDownloadUrl);
+                },
+                icon: const Icon(Icons.download_rounded, size: 18),
+                label: const Text('Unduh APK'),
+              ),
+          ],
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _checkingUpdate = false);
+    }
   }
 
   @override
@@ -452,6 +547,81 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
                   ),
                 );
               },
+            ),
+          ),
+          const SizedBox(height: 10),
+          Card(
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(color: theme.colorScheme.outlineVariant),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.system_update_outlined, size: 20),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Pembaruan Aplikasi (Opsional) • v$_appVersion',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13.5,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Tidak wajib. Jika HP terhubung ke internet, Anda dapat cek rilis atau mengunduh APK terbaru sendiri di GitHub.',
+                    style: TextStyle(fontSize: 11.5, color: Colors.grey),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _checkingUpdate ? null : _checkForUpdates,
+                          icon: _checkingUpdate
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.refresh, size: 18),
+                          label: const Text('Cek Update'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: FilledButton.tonalIcon(
+                          onPressed: () async {
+                            final ok = await AppUpdateService.openReleasesPage();
+                            if (!ok && context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Tidak dapat membuka browser.',
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                          icon: const Icon(Icons.open_in_browser, size: 18),
+                          label: const Text('Buka Rilis'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 18),
