@@ -9,7 +9,7 @@ const String kGitHubReleasesPageUrl =
     'https://github.com/fathbaskara/rumah_kita/releases';
 const String kGitHubLatestReleaseApiUrl =
     'https://api.github.com/repos/fathbaskara/rumah_kita/releases/latest';
-const String kFallbackAppVersion = '1.3.2';
+const String kFallbackAppVersion = '1.3.3';
 
 class AppUpdateCheckResult {
   final String currentVersion;

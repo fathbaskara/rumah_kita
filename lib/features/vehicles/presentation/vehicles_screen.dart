@@ -139,6 +139,14 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
                               initialOdometerKm:
                                   activeVehicle.initialOdometerKm,
                             );
+                        final liveFuelKml =
+                            VehicleCalculatorService.recalculateFuelAndOdometer(
+                              vehicle: activeVehicle,
+                              activeLogs: logs,
+                            ).kmPerLitreByLogId;
+                        final fuelLogsOnly = logs
+                            .where((l) => l.logType == 'fuel')
+                            .toList();
                         final schedules =
                             VehicleCalculatorService.buildUpcomingSchedules(
                               vehicle: activeVehicle,
@@ -389,6 +397,7 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
                                       vehicleRepo,
                                       activeVehicle!,
                                       wallets,
+                                      fuelLogs: fuelLogsOnly,
                                     ),
                                     icon: const Icon(
                                       Icons.local_gas_station,
@@ -608,6 +617,7 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
                                             vehicleRepo,
                                             activeVehicle!,
                                             wallets,
+                                            fuelLogs: fuelLogsOnly,
                                             existing: log,
                                           )
                                         : (log.logType == 'maintenance'
@@ -664,13 +674,23 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
                                         ),
                                         if (log.logType == 'fuel' &&
                                             log.fuelLitres != null)
-                                          Text(
-                                            'Isi ${IdFormatters.litres(log.fuelLitres!)}${log.calculatedKmPerLitre != null ? ' • Efisiensi: ${IdFormatters.kmPerLitre(log.calculatedKmPerLitre!)}' : ' • (Patokan awal odometer BBM)'}',
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w700,
-                                              color: theme.colorScheme.primary,
-                                            ),
+                                          Builder(
+                                            builder: (context) {
+                                              final kml = liveFuelKml[log.id];
+                                              return Text(
+                                                kml != null
+                                                    ? 'Isi ${IdFormatters.litres(log.fuelLitres!)} • Efisiensi: ${IdFormatters.kmPerLitre(kml)}'
+                                                    : (log.odometerKm <= 0
+                                                          ? 'Isi ${IdFormatters.litres(log.fuelLitres!)} • Tanpa odometer (diakumulasi)'
+                                                          : 'Isi ${IdFormatters.litres(log.fuelLitres!)} • (Patokan awal BBM)'),
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w700,
+                                                  color:
+                                                      theme.colorScheme.primary,
+                                                ),
+                                              );
+                                            },
                                           ),
                                         if (log.nextDueDate != null ||
                                             log.nextDueOdometerKm != null)
@@ -960,6 +980,7 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
     VehicleRepository repo,
     Vehicle vehicle,
     List<Wallet> wallets, {
+    List<VehicleLog> fuelLogs = const [],
     VehicleLog? existing,
   }) async {
     final odoCtrl = TextEditingController(
@@ -1014,13 +1035,26 @@ class _VehiclesScreenState extends ConsumerState<VehiclesScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) {
           final enteredOdo = IdFormatters.parseDigits(odoCtrl.text);
-          final enteredLitres = IdFormatters.parseDecimal(litresCtrl.text);
-          final deltaKm = enteredOdo - vehicle.currentOdometerKm;
+          final targetMs = serviceDate.millisecondsSinceEpoch;
+          final priorLogs = fuelLogs
+              .where((l) => l.id != existing?.id && l.serviceDate <= targetMs)
+              .toList()
+            ..sort((a, b) => a.serviceDate.compareTo(b.serviceDate));
+          int? prevFuelOdo;
+          var carriedLitres = 0.0;
+          for (final l in priorLogs) {
+            final fl = l.fuelLitres ?? 0;
+            if (l.odometerKm <= 0) {
+              if (prevFuelOdo != null && fl > 0) carriedLitres += fl;
+            } else {
+              prevFuelOdo = l.odometerKm;
+              carriedLitres = fl;
+            }
+          }
+          final deltaKm = prevFuelOdo != null ? enteredOdo - prevFuelOdo : 0;
           final previewKml =
-              (vehicle.currentOdometerKm > 0 &&
-                  deltaKm > 0 &&
-                  enteredLitres > 0)
-              ? (deltaKm / enteredLitres)
+              (prevFuelOdo != null && deltaKm > 0 && carriedLitres > 0)
+              ? (deltaKm / carriedLitres)
               : null;
 
           return Padding(
@@ -1958,6 +1992,20 @@ class _FuelTrendChartCard extends StatelessWidget {
       (i) => FlSpot(i.toDouble(), recent[i].kmPerLitre),
     );
 
+    final rawMin = recent
+        .map((p) => p.kmPerLitre)
+        .reduce((a, b) => a < b ? a : b);
+    final rawMax = recent
+        .map((p) => p.kmPerLitre)
+        .reduce((a, b) => a > b ? a : b);
+    final span = (rawMax - rawMin).abs();
+    final step = span <= 15 ? 5.0 : (span <= 40 ? 10.0 : 20.0);
+    final minY = (((rawMin - step * 0.5) / step).floor() * step)
+        .clamp(0.0, double.infinity)
+        .toDouble();
+    var maxY = (((rawMax + step * 0.5) / step).ceil() * step).toDouble();
+    if (maxY <= minY) maxY = minY + step;
+
     return Card(
       elevation: 0,
       shape: RoundedRectangleBorder(
@@ -1977,20 +2025,67 @@ class _FuelTrendChartCard extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             SizedBox(
-              height: 130,
+              height: 145,
               child: LineChart(
                 LineChartData(
-                  gridData: const FlGridData(show: true),
+                  minY: minY,
+                  maxY: maxY,
+                  gridData: FlGridData(
+                    show: true,
+                    horizontalInterval: step,
+                  ),
                   borderData: FlBorderData(show: false),
-                  titlesData: const FlTitlesData(
-                    topTitles: AxisTitles(
+                  lineTouchData: LineTouchData(
+                    touchTooltipData: LineTouchTooltipData(
+                      getTooltipItems: (touchedSpots) => touchedSpots.map((s) {
+                        final idx = s.spotIndex;
+                        final pt = (idx >= 0 && idx < recent.length)
+                            ? recent[idx]
+                            : null;
+                        final dateStr = pt != null
+                            ? '${IdFormatters.dateShort(pt.date)}\n'
+                            : '';
+                        return LineTooltipItem(
+                          '$dateStr${IdFormatters.kmPerLitre(s.y)}',
+                          const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 12,
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                  titlesData: FlTitlesData(
+                    topTitles: const AxisTitles(
                       sideTitles: SideTitles(showTitles: false),
                     ),
-                    rightTitles: AxisTitles(
+                    rightTitles: const AxisTitles(
                       sideTitles: SideTitles(showTitles: false),
                     ),
-                    bottomTitles: AxisTitles(
+                    bottomTitles: const AxisTitles(
                       sideTitles: SideTitles(showTitles: false),
+                    ),
+                    leftTitles: AxisTitles(
+                      sideTitles: SideTitles(
+                        showTitles: true,
+                        interval: step,
+                        reservedSize: 36,
+                        getTitlesWidget: (value, meta) {
+                          if ((value - minY).abs() < 0.01 ||
+                              (value - maxY).abs() < 0.01 ||
+                              ((value - minY) % step).abs() < 0.01) {
+                            return SideTitleWidget(
+                              meta: meta,
+                              child: Text(
+                                value.round().toString(),
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                            );
+                          }
+                          return const SizedBox.shrink();
+                        },
+                      ),
                     ),
                   ),
                   lineBarsData: [

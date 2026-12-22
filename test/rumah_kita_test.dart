@@ -114,7 +114,7 @@ void main() {
       fuelLitres: 4.5, totalCostIdr: 45000,
     );
     final log = await (a.db.select(a.db.vehicleLogs)..where((l) => l.id.equals(id2))).getSingle();
-    expect(log.calculatedKmPerLitre, closeTo(40.0, 0.001));
+    expect(log.calculatedKmPerLitre, closeTo(45.0, 0.001));
     final v = await (a.db.select(a.db.vehicles)).getSingle();
     expect(v.currentOdometerKm, 10180);
     final tx = await (a.db.select(a.db.transactions)
@@ -415,7 +415,7 @@ Berikut hasil konversi data Anda:
     expect(updatedIstri.first.authorName, 'Istri');
   });
 
-  test('initialOdometerKm edit & backdated logs recalculate km/L and currentOdometerKm by date', () async {
+  test('backdated logs recalculate km/L and currentOdometerKm by date', () async {
     final a = Phone('hpsuami', 'Suami');
     final vid = await a.vehicles.saveVehicle(
       name: 'Vario',
@@ -427,7 +427,7 @@ Berikut hasil konversi data Anda:
       currentOdometerKm: 10000,
     );
 
-    // 1st fuel fill-up at 10200 km (5 L) -> uses initialOdometerKm 10000 => 40.0 km/L
+    // 1st fuel fill-up at 10200 km (5 L) -> baseline (no prior fuel litres yet)
     final f1 = await a.vehicles.saveVehicleLog(
       vehicleId: vid,
       logType: 'fuel',
@@ -438,27 +438,10 @@ Berikut hasil konversi data Anda:
       totalCostIdr: 50000,
     );
     var log1 = await (a.db.select(a.db.vehicleLogs)..where((l) => l.id.equals(f1))).getSingle();
-    expect(log1.calculatedKmPerLitre, closeTo(40.0, 0.001));
-
-    // Edit initialOdometerKm from 10000 -> 10050 => (10200 - 10050) / 5 = 30.0 km/L
-    await a.vehicles.saveVehicle(
-      id: vid,
-      name: 'Vario',
-      vehicleType: 'bike',
-      plateNumber: 'B9999',
-      brandModel: 'Honda',
-      year: 2024,
-      initialOdometerKm: 10050,
-      currentOdometerKm: 10050,
-    );
-    log1 = await (a.db.select(a.db.vehicleLogs)..where((l) => l.id.equals(f1))).getSingle();
-    expect(log1.calculatedKmPerLitre, closeTo(30.0, 0.001));
-    var v = await (a.db.select(a.db.vehicles)..where((x) => x.id.equals(vid))).getSingle();
-    expect(v.currentOdometerKm, 10200);
+    expect(log1.calculatedKmPerLitre, isNull);
 
     // Add backdated fuel log on Dec 5 at 10150 km (2.5 L)
-    // Chronological order: initial(10050) -> Dec5(10150: +100km/2.5L = 40.0) -> Dec10(10200: +50km/5L = 10.0)
-    // currentOdometerKm must remain 10200 (from latest date Dec 10)
+    // Chronological order: Dec5(10150, 2.5L -> baseline) -> Dec10(10200: +50km / 2.5L = 20.0 km/L)
     final fBack = await a.vehicles.saveVehicleLog(
       vehicleId: vid,
       logType: 'fuel',
@@ -470,9 +453,9 @@ Berikut hasil konversi data Anda:
     );
     final logBack = await (a.db.select(a.db.vehicleLogs)..where((l) => l.id.equals(fBack))).getSingle();
     log1 = await (a.db.select(a.db.vehicleLogs)..where((l) => l.id.equals(f1))).getSingle();
-    v = await (a.db.select(a.db.vehicles)..where((x) => x.id.equals(vid))).getSingle();
-    expect(logBack.calculatedKmPerLitre, closeTo(40.0, 0.001));
-    expect(log1.calculatedKmPerLitre, closeTo(10.0, 0.001));
+    var v = await (a.db.select(a.db.vehicles)..where((x) => x.id.equals(vid))).getSingle();
+    expect(logBack.calculatedKmPerLitre, isNull);
+    expect(log1.calculatedKmPerLitre, closeTo(20.0, 0.001));
     expect(v.currentOdometerKm, 10200);
 
     // Delete Dec 10 log -> currentOdometerKm drops to 10150 (latest remaining date Dec 5)
@@ -596,7 +579,18 @@ Berikut hasil konversi data Anda:
       currentOdometerKm: 10000,
     );
 
-    // Fill-up with omitted odometer (odometerKm = 0) -> 3.0 L burned
+    // Baseline fill-up at 10000 km with 2.0 L
+    await a.vehicles.saveVehicleLog(
+      vehicleId: vid,
+      logType: 'fuel',
+      componentPoint: 'fuel',
+      serviceDate: DateTime(2026, 12, 11),
+      odometerKm: 10000,
+      fuelLitres: 2.0,
+      totalCostIdr: 20000,
+    );
+
+    // Fill-up with omitted odometer (odometerKm = 0) -> 3.0 L carried forward (total 5.0 L)
     final fNoOdo = await a.vehicles.saveVehicleLog(
       vehicleId: vid,
       logType: 'fuel',
@@ -611,20 +605,20 @@ Berikut hasil konversi data Anda:
     final logNoOdo = await (a.db.select(a.db.vehicleLogs)..where((l) => l.id.equals(fNoOdo))).getSingle();
     expect(logNoOdo.calculatedKmPerLitre, isNull);
 
-    // Next fill-up at 10280 km with 4.0 L -> total burned = 3.0 + 4.0 = 7.0 L => 280 / 7.0 = 40.0 km/L
+    // Next fill-up at 10200 km -> 200 km / (2.0 + 3.0) = 40.0 km/L
     final fNext = await a.vehicles.saveVehicleLog(
       vehicleId: vid,
       logType: 'fuel',
       componentPoint: 'fuel',
       serviceDate: DateTime(2026, 12, 13),
-      odometerKm: 10280,
+      odometerKm: 10200,
       fuelLitres: 4.0,
       totalCostIdr: 40000,
     );
     final logNext = await (a.db.select(a.db.vehicleLogs)..where((l) => l.id.equals(fNext))).getSingle();
     expect(logNext.calculatedKmPerLitre, closeTo(40.0, 0.001));
     v = await (a.db.select(a.db.vehicles)..where((x) => x.id.equals(vid))).getSingle();
-    expect(v.currentOdometerKm, 10280);
+    expect(v.currentOdometerKm, 10200);
   });
 
   test('AppUpdateService compares versions and parses GitHub release APK asset', () {
@@ -663,5 +657,71 @@ Berikut hasil konversi data Anda:
       currentVersion: '1.3.2',
     );
     expect(same.hasUpdate, false);
+  });
+
+  test('Fuel efficiency uses distance / previous fill-up litres (20000+2L->20100 = 50 km/L & Vario data)', () async {
+    final a = Phone('hpsuami', 'Suami');
+    final vid = await a.vehicles.saveVehicle(
+      name: 'Vario',
+      vehicleType: 'bike',
+      plateNumber: 'B1234',
+      brandModel: 'Honda',
+      year: 2022,
+      initialOdometerKm: 61623,
+      currentOdometerKm: 61623,
+    );
+
+    final l1 = await a.vehicles.saveVehicleLog(
+      vehicleId: vid,
+      logType: 'fuel',
+      componentPoint: 'fuel',
+      serviceDate: DateTime(2026, 12, 9),
+      odometerKm: 61623,
+      fuelLitres: 2.0,
+      totalCostIdr: 24000,
+    );
+    final l2 = await a.vehicles.saveVehicleLog(
+      vehicleId: vid,
+      logType: 'fuel',
+      componentPoint: 'fuel',
+      serviceDate: DateTime(2026, 12, 11, 8),
+      odometerKm: 61674,
+      fuelLitres: 1.0,
+      totalCostIdr: 12000,
+    );
+    final l3 = await a.vehicles.saveVehicleLog(
+      vehicleId: vid,
+      logType: 'fuel',
+      componentPoint: 'fuel',
+      serviceDate: DateTime(2026, 12, 11, 18),
+      odometerKm: 61697,
+      fuelLitres: 3.5,
+      totalCostIdr: 35000,
+    );
+    final l4 = await a.vehicles.saveVehicleLog(
+      vehicleId: vid,
+      logType: 'fuel',
+      componentPoint: 'fuel',
+      serviceDate: DateTime(2026, 12, 20),
+      odometerKm: 61837,
+      fuelLitres: 4.0,
+      totalCostIdr: 40000,
+    );
+
+    final logs = await (a.db.select(a.db.vehicleLogs)
+          ..where((l) => l.vehicleId.equals(vid)))
+        .get();
+    final byId = {for (final l in logs) l.id: l};
+    expect(byId[l1]!.calculatedKmPerLitre, isNull);
+    expect(byId[l2]!.calculatedKmPerLitre, closeTo(25.5, 0.001));
+    expect(byId[l3]!.calculatedKmPerLitre, closeTo(23.0, 0.001));
+    expect(byId[l4]!.calculatedKmPerLitre, closeTo(40.0, 0.001));
+
+    final stats = VehicleCalculatorService.computeFuelStats(
+      logs,
+      initialOdometerKm: 61623,
+    );
+    expect(stats.latestKmPerLitre, closeTo(40.0, 0.001));
+    expect(stats.averageKmPerLitre, closeTo(214 / 6.5, 0.001));
   });
 }
