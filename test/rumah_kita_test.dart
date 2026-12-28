@@ -6,6 +6,7 @@ import 'package:rumah_kita/core/sync/hlc_clock.dart';
 import 'package:rumah_kita/core/utils/formatters.dart';
 import 'package:rumah_kita/database/app_database.dart';
 import 'package:rumah_kita/features/finance/data/finance_repository.dart';
+import 'package:rumah_kita/features/finance/presentation/widgets/wallet_mutations_sheet.dart';
 import 'package:rumah_kita/features/prayer/domain/offline_prayer_calculator.dart';
 import 'package:rumah_kita/features/sync/domain/chronological_merge_engine.dart';
 import 'package:rumah_kita/features/sync/domain/external_import_service.dart';
@@ -723,5 +724,87 @@ Berikut hasil konversi data Anda:
     );
     expect(stats.latestKmPerLitre, closeTo(40.0, 0.001));
     expect(stats.averageKmPerLitre, closeTo(214 / 6.5, 0.001));
+  });
+
+  test('Wallet transfer, expense-to-transfer reconciliation & running balance mutations', () async {
+    final a = Phone('hpsuami', 'Suami');
+    await a.finance.saveWallet(
+      id: 'wallet-bca',
+      name: 'BCA Suami',
+      walletType: 'bank',
+      ownerRole: 'Suami',
+      initialBalanceIdr: 5000000,
+    );
+    await a.finance.saveWallet(
+      id: 'wallet-tunai',
+      name: 'Tunai Fath',
+      walletType: 'cash',
+      ownerRole: 'Suami',
+      initialBalanceIdr: 100000,
+    );
+
+    // Existing ATM withdrawal recorded mistakenly as an expense on BCA
+    final expenseId = await a.finance.saveTransaction(
+      type: 'expense',
+      amountIdr: 1250000,
+      category: 'tarik tunai',
+      walletId: 'wallet-bca',
+      transactionDate: DateTime(2026, 12, 10, 9),
+      note: 'ATM BCA',
+    );
+
+    var summary = await a.finance.watchMonthlySummary(year: 2026, month: 12).first;
+    expect(summary.totalExpenseIdr, 1250000);
+
+    // Reconcile the withdrawal expense into a transfer to Tunai
+    final expenseTx = await (a.db.select(a.db.transactions)
+          ..where((t) => t.id.equals(expenseId)))
+        .getSingle();
+    await a.finance.convertExpenseToTransfer(
+      expenseTx: expenseTx,
+      toWalletId: 'wallet-tunai',
+    );
+
+    // Monthly spending must drop to 0, while BCA is 3.750.000 and Tunai is 1.350.000
+    summary = await a.finance.watchMonthlySummary(year: 2026, month: 12).first;
+    expect(summary.totalExpenseIdr, 0);
+    expect(summary.totalIncomeIdr, 0);
+
+    final wallets = await a.finance.watchWalletsWithBalances().first;
+    final bca = wallets.firstWhere((w) => w.wallet.id == 'wallet-bca');
+    final tunai = wallets.firstWhere((w) => w.wallet.id == 'wallet-tunai');
+    expect(bca.currentBalanceIdr, 3750000);
+    expect(tunai.currentBalanceIdr, 1350000);
+
+    // Add a real spending from Tunai and verify running balance mutations
+    await a.finance.saveTransaction(
+      type: 'expense',
+      amountIdr: 50000,
+      category: 'Belanja Dapur & Makan',
+      walletId: 'wallet-tunai',
+      transactionDate: DateTime(2026, 12, 10, 12),
+      note: 'Makan siang',
+    );
+    final tunaiChrono = await a.finance.watchWalletMutations('wallet-tunai').first;
+    final tunaiLedger = computeWalletRunningBalances(
+      initialBalanceIdr: 100000,
+      chronologicalTxs: tunaiChrono,
+    );
+    expect(tunaiLedger.length, 2);
+    // Newest first: after -50.000 -> 1.300.000; older +1.250.000 -> 1.350.000
+    expect(tunaiLedger[0].runningBalanceIdr, 1300000);
+    expect(tunaiLedger[1].runningBalanceIdr, 1350000);
+
+    // Soft-deleting one transfer leg deletes both legs
+    await a.finance.softDeleteTransaction(expenseId);
+    final walletsAfterDelete = await a.finance.watchWalletsWithBalances().first;
+    expect(
+      walletsAfterDelete.firstWhere((w) => w.wallet.id == 'wallet-bca').currentBalanceIdr,
+      5000000,
+    );
+    expect(
+      walletsAfterDelete.firstWhere((w) => w.wallet.id == 'wallet-tunai').currentBalanceIdr,
+      50000,
+    );
   });
 }

@@ -94,6 +94,12 @@ class FinanceRepository {
     return wallet.ownerRole == 'Bersama' || wallet.ownerRole == activeRole;
   }
 
+  static bool isInternalTransfer(FinanceTransaction tx) {
+    return tx.linkedSourceType == 'credit_repayment' ||
+        tx.linkedSourceType == 'wallet_transfer_out' ||
+        tx.linkedSourceType == 'wallet_transfer_in';
+  }
+
   final AppDatabase _db;
   final HlcClock _hlc;
   final DeviceProfile Function() _readProfile;
@@ -239,6 +245,18 @@ class FinanceRepository {
     });
   }
 
+  Stream<List<FinanceTransaction>> watchWalletMutations(String walletId) {
+    return (_db.select(_db.transactions)
+          ..where(
+            (t) => t.isDeleted.equals(false) & t.walletId.equals(walletId),
+          )
+          ..orderBy([
+            (t) => OrderingTerm.asc(t.transactionDate),
+            (t) => OrderingTerm.asc(t.createdAt),
+          ]))
+        .watch();
+  }
+
   Stream<MonthlyFinanceSummary> watchMonthlySummary({
     required int year,
     required int month,
@@ -254,7 +272,7 @@ class FinanceRepository {
       final byCat = <String, int>{};
 
       for (final tx in txs) {
-        if (tx.linkedSourceType == 'credit_repayment') continue;
+        if (isInternalTransfer(tx)) continue;
         if (tx.type == 'income') {
           income += tx.amountIdr;
         } else {
@@ -339,6 +357,32 @@ class FinanceRepository {
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final hlc = _hlc.now();
     final profile = _readProfile();
+
+    final existing = await (_db.select(
+      _db.transactions,
+    )..where((t) => t.id.equals(id))).getSingleOrNull();
+
+    if (existing != null &&
+        (existing.linkedSourceType == 'wallet_transfer_out' ||
+            existing.linkedSourceType == 'wallet_transfer_in') &&
+        existing.linkedSourceId != null) {
+      await (_db.update(_db.transactions)..where(
+            (t) =>
+                t.linkedSourceId.equals(existing.linkedSourceId!) &
+                (t.linkedSourceType.equals('wallet_transfer_out') |
+                    t.linkedSourceType.equals('wallet_transfer_in')),
+          ))
+          .write(
+            TransactionsCompanion(
+              isDeleted: const Value(true),
+              updatedAt: Value(nowMs),
+              hlc: Value(hlc),
+              authorId: Value(profile.deviceId),
+              authorName: Value(profile.displayName),
+            ),
+          );
+      return;
+    }
 
     await (_db.update(_db.transactions)..where((t) => t.id.equals(id))).write(
       TransactionsCompanion(
@@ -656,6 +700,110 @@ class FinanceRepository {
       linkedSourceId: walletWithBalance.wallet.id,
     );
     return true;
+  }
+
+  /// Transfers funds between two wallets (e.g. ATM withdrawal BCA -> Tunai)
+  /// without counting as monthly income or spending.
+  Future<String> createWalletTransfer({
+    required String fromWalletId,
+    required String toWalletId,
+    required int amountIdr,
+    required DateTime transactionDate,
+    String note = '',
+  }) async {
+    final transferGroupId = _uuid.v4();
+    final fromW = await (_db.select(
+      _db.wallets,
+    )..where((w) => w.id.equals(fromWalletId))).getSingleOrNull();
+    final toW = await (_db.select(
+      _db.wallets,
+    )..where((w) => w.id.equals(toWalletId))).getSingleOrNull();
+    final fromName = fromW?.name ?? 'Dompet Asal';
+    final toName = toW?.name ?? 'Dompet Tujuan';
+    final cleanNote = note.trim();
+
+    await _db.transaction(() async {
+      await saveTransaction(
+        id: 'tx-trf-out-$transferGroupId',
+        type: 'expense',
+        amountIdr: amountIdr,
+        category: 'Pindah Saldo / Tarik Tunai',
+        walletId: fromWalletId,
+        transactionDate: transactionDate,
+        note: cleanNote.isNotEmpty
+            ? 'Ke $toName • $cleanNote'
+            : 'Pindah saldo ke $toName',
+        linkedSourceType: 'wallet_transfer_out',
+        linkedSourceId: transferGroupId,
+      );
+      await saveTransaction(
+        id: 'tx-trf-in-$transferGroupId',
+        type: 'income',
+        amountIdr: amountIdr,
+        category: 'Pindah Saldo / Tarik Tunai',
+        walletId: toWalletId,
+        transactionDate: transactionDate,
+        note: cleanNote.isNotEmpty
+            ? 'Dari $fromName • $cleanNote'
+            : 'Terima saldo dari $fromName',
+        linkedSourceType: 'wallet_transfer_in',
+        linkedSourceId: transferGroupId,
+      );
+    });
+    return transferGroupId;
+  }
+
+  /// Reconciles an existing withdrawal expense (e.g. ATM withdrawal from BCA)
+  /// into a wallet-to-wallet transfer to [toWalletId] (e.g. Tunai) so it stops
+  /// counting as spending and credits the destination pocket.
+  Future<String> convertExpenseToTransfer({
+    required FinanceTransaction expenseTx,
+    required String toWalletId,
+    String? noteOverride,
+  }) async {
+    final transferGroupId = _uuid.v4();
+    final fromW = await (_db.select(
+      _db.wallets,
+    )..where((w) => w.id.equals(expenseTx.walletId))).getSingleOrNull();
+    final toW = await (_db.select(
+      _db.wallets,
+    )..where((w) => w.id.equals(toWalletId))).getSingleOrNull();
+    final fromName = fromW?.name ?? 'Dompet Asal';
+    final toName = toW?.name ?? 'Dompet Tujuan';
+    final baseNote = (noteOverride ?? expenseTx.note).trim();
+    final txDate = DateTime.fromMillisecondsSinceEpoch(
+      expenseTx.transactionDate,
+    );
+
+    await _db.transaction(() async {
+      await saveTransaction(
+        id: expenseTx.id,
+        type: 'expense',
+        amountIdr: expenseTx.amountIdr,
+        category: 'Pindah Saldo / Tarik Tunai',
+        walletId: expenseTx.walletId,
+        transactionDate: txDate,
+        note: baseNote.isNotEmpty
+            ? 'Ke $toName • $baseNote'
+            : 'Pindah saldo ke $toName',
+        linkedSourceType: 'wallet_transfer_out',
+        linkedSourceId: transferGroupId,
+      );
+      await saveTransaction(
+        id: 'tx-trf-in-$transferGroupId',
+        type: 'income',
+        amountIdr: expenseTx.amountIdr,
+        category: 'Pindah Saldo / Tarik Tunai',
+        walletId: toWalletId,
+        transactionDate: txDate,
+        note: baseNote.isNotEmpty
+            ? 'Dari $fromName • $baseNote'
+            : 'Terima saldo dari $fromName',
+        linkedSourceType: 'wallet_transfer_in',
+        linkedSourceId: transferGroupId,
+      );
+    });
+    return transferGroupId;
   }
 
   /// Manually re-tags a transaction's owner ('Suami' / 'Istri') and bumps HLC

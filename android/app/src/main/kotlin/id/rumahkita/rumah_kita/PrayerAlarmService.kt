@@ -130,9 +130,9 @@ class PrayerAlarmService : Service() {
         if (sound) startAlarmAudio()
         if (vibrate) startAlarmVibration()
 
-        // Safety auto-stop after 2 minutes
+        // Safety auto-stop after 5 minutes with no response
         autoStopHandler.removeCallbacksAndMessages(null)
-        autoStopHandler.postDelayed({ stopSelf() }, 120_000L)
+        autoStopHandler.postDelayed({ stopSelf() }, AUTO_STOP_TIMEOUT_MS)
 
         return START_NOT_STICKY
     }
@@ -146,7 +146,7 @@ class PrayerAlarmService : Service() {
                 "rumahkita:PrayerAlarmWakeLock"
             ).apply {
                 setReferenceCounted(false)
-                acquire(120_000L)
+                acquire(AUTO_STOP_TIMEOUT_MS + 5_000L)
             }
         } catch (_: Exception) {
         }
@@ -245,5 +245,6 @@ class PrayerAlarmService : Service() {
         const val ACTION_STOP = "id.rumahkita.ACTION_STOP_ALARM"
         const val ACTION_SNOOZE = "id.rumahkita.ACTION_SNOOZE_ALARM"
         const val ACTION_ALARM_STOPPED = "id.rumahkita.ACTION_PRAYER_ALARM_STOPPED"
+        private const val AUTO_STOP_TIMEOUT_MS = 5 * 60 * 1000L
     }
 }

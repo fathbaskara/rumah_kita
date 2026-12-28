@@ -7,6 +7,7 @@ import '../../../core/utils/formatters.dart';
 import '../../../database/app_database.dart';
 import '../data/finance_repository.dart';
 import 'widgets/expense_breakdown_sheet.dart';
+import 'widgets/wallet_mutations_sheet.dart';
 
 class FinanceScreen extends ConsumerStatefulWidget {
   const FinanceScreen({super.key});
@@ -19,6 +20,7 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
   late DateTime _selectedMonth;
   String _authorFilter = 'Semua'; // 'Semua' | 'Suami' | 'Istri'
   String? _categoryFilter;
+  String? _walletFilter;
 
   @override
   void initState() {
@@ -35,6 +37,7 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
         1,
       );
       _categoryFilter = null;
+      _walletFilter = null;
     });
   }
 
@@ -155,7 +158,7 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
               final byCategory = <String, int>{};
 
               for (final tx in txs) {
-                if (tx.linkedSourceType == 'credit_repayment') continue;
+                if (FinanceRepository.isInternalTransfer(tx)) continue;
                 if (tx.type == 'income') {
                   monthIncome += tx.amountIdr;
                 } else {
@@ -233,6 +236,7 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                       setState(() {
                         _authorFilter = s.first;
                         _categoryFilter = null;
+                        _walletFilter = null;
                       });
                     },
                   ),
@@ -353,10 +357,28 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                           fontWeight: FontWeight.w700,
                         ),
                       ),
-                      TextButton.icon(
-                        onPressed: () => _showWalletDialog(context, repo),
-                        icon: const Icon(Icons.add_card_outlined, size: 18),
-                        label: const Text('Dompet'),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (!isReadOnlyPartnerTab && cashWallets.length >= 2)
+                            TextButton.icon(
+                              onPressed: () => _showTransferDialog(
+                                context,
+                                repo,
+                                cashWallets,
+                              ),
+                              icon: const Icon(
+                                Icons.swap_horiz_rounded,
+                                size: 18,
+                              ),
+                              label: const Text('Pindah'),
+                            ),
+                          TextButton.icon(
+                            onPressed: () => _showWalletDialog(context, repo),
+                            icon: const Icon(Icons.add_card_outlined, size: 18),
+                            label: const Text('Dompet'),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -374,13 +396,17 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                         );
                         return InkWell(
                           borderRadius: BorderRadius.circular(14),
-                          onTap: canEditWallet && !isReadOnlyPartnerTab
-                              ? () => _showWalletDialog(
-                                  context,
-                                  repo,
-                                  existing: wb,
-                                )
-                              : null,
+                          onTap: () => _openWalletMutationsSheet(
+                            context: context,
+                            repo: repo,
+                            wb: wb,
+                            wallets: wallets,
+                            cashWallets: cashWallets,
+                            canEditWallet:
+                                canEditWallet && !isReadOnlyPartnerTab,
+                            isReadOnlyPartnerTab: isReadOnlyPartnerTab,
+                            profileRole: profile.role,
+                          ),
                           child: Container(
                             width: 176,
                             padding: const EdgeInsets.all(10),
@@ -564,11 +590,17 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                   const SizedBox(height: 18),
                   Builder(
                     builder: (context) {
-                      final displayedTxs = _categoryFilter == null
-                          ? txs
-                          : txs
-                              .where((t) => t.category == _categoryFilter)
-                              .toList();
+                      final displayedTxs = txs.where((t) {
+                        if (_categoryFilter != null &&
+                            t.category != _categoryFilter) {
+                          return false;
+                        }
+                        if (_walletFilter != null &&
+                            t.walletId != _walletFilter) {
+                          return false;
+                        }
+                        return true;
+                      }).toList();
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -581,22 +613,46 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
-                              if (_categoryFilter != null)
-                                InputChip(
-                                  label: Text(
-                                    _categoryFilter!,
-                                    style: const TextStyle(fontSize: 12),
-                                  ),
-                                  avatar: const Icon(
-                                    Icons.filter_list,
-                                    size: 16,
-                                  ),
-                                  visualDensity: VisualDensity.compact,
-                                  onDeleted: () =>
-                                      setState(() => _categoryFilter = null),
-                                ),
                             ],
                           ),
+                          if (_categoryFilter != null ||
+                              _walletFilter != null) ...[
+                            const SizedBox(height: 6),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 4,
+                              children: [
+                                if (_walletFilter != null)
+                                  InputChip(
+                                    label: Text(
+                                      walletMap[_walletFilter!] ?? 'Dompet',
+                                      style: const TextStyle(fontSize: 12),
+                                    ),
+                                    avatar: const Icon(
+                                      Icons.account_balance_wallet_outlined,
+                                      size: 16,
+                                    ),
+                                    visualDensity: VisualDensity.compact,
+                                    onDeleted: () =>
+                                        setState(() => _walletFilter = null),
+                                  ),
+                                if (_categoryFilter != null)
+                                  InputChip(
+                                    label: Text(
+                                      _categoryFilter!,
+                                      style: const TextStyle(fontSize: 12),
+                                    ),
+                                    avatar: const Icon(
+                                      Icons.filter_list,
+                                      size: 16,
+                                    ),
+                                    visualDensity: VisualDensity.compact,
+                                    onDeleted: () =>
+                                        setState(() => _categoryFilter = null),
+                                  ),
+                              ],
+                            ),
+                          ],
                           const SizedBox(height: 8),
                           if (displayedTxs.isEmpty)
                             Card(
@@ -613,8 +669,9 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                                     ),
                                     const SizedBox(height: 10),
                                     Text(
-                                      _categoryFilter != null
-                                          ? 'Tidak ada transaksi pada kategori "$_categoryFilter".'
+                                      (_categoryFilter != null ||
+                                              _walletFilter != null)
+                                          ? 'Tidak ada transaksi untuk filter yang dipilih.'
                                           : 'Belum ada catatan pemasukan atau pengeluaran pada bulan ini.',
                                       textAlign: TextAlign.center,
                                     ),
@@ -625,6 +682,9 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                           else
                             ...displayedTxs.map((tx) {
                       final isIncome = tx.type == 'income';
+                      final isTransfer =
+                          tx.linkedSourceType == 'wallet_transfer_out' ||
+                          tx.linkedSourceType == 'wallet_transfer_in';
                       final isVehicleLinked =
                           tx.linkedSourceType == 'vehicle_log';
                       final walletName =
@@ -657,18 +717,24 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                                 )
                               : null,
                           leading: CircleAvatar(
-                            backgroundColor: isIncome
-                                ? const Color(0xFFDCFCE7)
-                                : const Color(0xFFFEE2E2),
+                            backgroundColor: isTransfer
+                                ? theme.colorScheme.primaryContainer
+                                : (isIncome
+                                      ? const Color(0xFFDCFCE7)
+                                      : const Color(0xFFFEE2E2)),
                             child: Icon(
-                              isVehicleLinked
-                                  ? Icons.two_wheeler_rounded
+                              isTransfer
+                                  ? Icons.swap_horiz_rounded
+                                  : (isVehicleLinked
+                                        ? Icons.two_wheeler_rounded
+                                        : (isIncome
+                                              ? Icons.trending_up_rounded
+                                              : Icons.shopping_bag_outlined)),
+                              color: isTransfer
+                                  ? theme.colorScheme.primary
                                   : (isIncome
-                                        ? Icons.trending_up_rounded
-                                        : Icons.shopping_bag_outlined),
-                              color: isIncome
-                                  ? const Color(0xFF15803D)
-                                  : const Color(0xFFB91C1C),
+                                        ? const Color(0xFF15803D)
+                                        : const Color(0xFFB91C1C)),
                               size: 20,
                             ),
                           ),
@@ -1700,11 +1766,333 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                     icon: const Icon(Icons.check),
                     label: const Text('Simpan Transaksi'),
                   ),
+                  if (existing != null &&
+                      existing.type == 'expense' &&
+                      !FinanceRepository.isInternalTransfer(existing)) ...[
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        final cashList = wallets
+                            .where(
+                              (w) =>
+                                  w.walletType != 'credit_card' &&
+                                  w.walletType != 'paylater' &&
+                                  FinanceRepository.canUseWallet(
+                                    w,
+                                    profile.role,
+                                  ),
+                            )
+                            .toList();
+                        _showConvertExpenseToTransferDialog(
+                          context,
+                          repo,
+                          existing,
+                          cashList,
+                        );
+                      },
+                      icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                      label: const Text(
+                        'Jadikan Tarik Tunai / Pindah Saldo',
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
           );
         },
+      ),
+    );
+  }
+
+  void _openWalletMutationsSheet({
+    required BuildContext context,
+    required FinanceRepository repo,
+    required WalletWithBalance wb,
+    required List<WalletWithBalance> wallets,
+    required List<Wallet> cashWallets,
+    required bool canEditWallet,
+    required bool isReadOnlyPartnerTab,
+    required String profileRole,
+  }) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => WalletMutationsSheet(
+        walletWithBalance: wb,
+        repo: repo,
+        canEditWallet: canEditWallet,
+        canModifyTx: (tx) =>
+            !isReadOnlyPartnerTab &&
+            tx.authorName.toLowerCase().contains(profileRole.toLowerCase()),
+        onEditWallet: () => _showWalletDialog(context, repo, existing: wb),
+        onFilterInHistory: () =>
+            setState(() => _walletFilter = wb.wallet.id),
+        onCreateTransfer: () => _showTransferDialog(
+          context,
+          repo,
+          cashWallets,
+          initialFromWalletId: wb.wallet.id,
+        ),
+        onEditTx: (tx) => _showTransactionSheet(
+          context,
+          repo,
+          wallets.map((e) => e.wallet).toList(),
+          existing: tx,
+        ),
+        onConvertExpenseToTransfer: (tx) => _showConvertExpenseToTransferDialog(
+          context,
+          repo,
+          tx,
+          cashWallets,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showTransferDialog(
+    BuildContext context,
+    FinanceRepository repo,
+    List<Wallet> cashWallets, {
+    String? initialFromWalletId,
+  }) async {
+    if (cashWallets.length < 2) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Butuh minimal 2 dompet non-kredit untuk pindah saldo.'),
+        ),
+      );
+      return;
+    }
+
+    var fromId = initialFromWalletId != null &&
+            cashWallets.any((w) => w.id == initialFromWalletId)
+        ? initialFromWalletId
+        : cashWallets.first.id;
+    var toId = cashWallets
+        .firstWhere(
+          (w) => w.id != fromId,
+          orElse: () => cashWallets.last,
+        )
+        .id;
+    final amountCtrl = TextEditingController();
+    final noteCtrl = TextEditingController(text: 'Tarik Tunai');
+    var txDate = DateTime.now();
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Pindah Saldo / Tarik Tunai'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Memindahkan saldo antar dompet (mis. BCA ke Tunai) tanpa menghitungnya sebagai pengeluaran bulanan.',
+                  style: TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: fromId,
+                  decoration: const InputDecoration(
+                    labelText: 'Dari Dompet / Rekening',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: cashWallets
+                      .map(
+                        (w) => DropdownMenuItem(value: w.id, child: Text(w.name)),
+                      )
+                      .toList(),
+                  onChanged: (v) {
+                    if (v == null) return;
+                    setLocal(() {
+                      fromId = v;
+                      if (toId == fromId) {
+                        toId = cashWallets
+                            .firstWhere((w) => w.id != fromId)
+                            .id;
+                      }
+                    });
+                  },
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: toId,
+                  decoration: const InputDecoration(
+                    labelText: 'Ke Dompet Tujuan',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: cashWallets
+                      .where((w) => w.id != fromId)
+                      .map(
+                        (w) => DropdownMenuItem(value: w.id, child: Text(w.name)),
+                      )
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setLocal(() => toId = v);
+                  },
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: amountCtrl,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [IdrCurrencyInputFormatter()],
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Nominal (Rp)',
+                    prefixText: 'Rp ',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: noteCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Catatan (opsional)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final d = await showDatePicker(
+                      context: ctx,
+                      initialDate: txDate,
+                      firstDate: DateTime(2020),
+                      lastDate: DateTime(2035),
+                    );
+                    if (d != null) {
+                      setLocal(() {
+                        txDate = DateTime(
+                          d.year,
+                          d.month,
+                          d.day,
+                          txDate.hour,
+                          txDate.minute,
+                        );
+                      });
+                    }
+                  },
+                  icon: const Icon(Icons.calendar_today_outlined, size: 16),
+                  label: Text('Tanggal: ${IdFormatters.dateShort(txDate)}'),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                final amt = IdFormatters.parseDigits(amountCtrl.text);
+                if (amt <= 0 || fromId == toId) return;
+                await repo.createWalletTransfer(
+                  fromWalletId: fromId,
+                  toWalletId: toId,
+                  amountIdr: amt,
+                  transactionDate: txDate,
+                  note: noteCtrl.text,
+                );
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+              child: const Text('Simpan'),
+            ),
+          ],
+        ),
+      ),
+    );
+    amountCtrl.dispose();
+    noteCtrl.dispose();
+  }
+
+  Future<void> _showConvertExpenseToTransferDialog(
+    BuildContext context,
+    FinanceRepository repo,
+    FinanceTransaction expenseTx,
+    List<Wallet> cashWallets,
+  ) async {
+    final destinations =
+        cashWallets.where((w) => w.id != expenseTx.walletId).toList();
+    if (destinations.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Tidak ada dompet tujuan lain yang tersedia.'),
+        ),
+      );
+      return;
+    }
+
+    var toId = destinations
+        .firstWhere(
+          (w) =>
+              w.walletType == 'cash' ||
+              w.name.toLowerCase().contains('tunai'),
+          orElse: () => destinations.first,
+        )
+        .id;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Rekonsiliasi Tarik Tunai'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Ubah pengeluaran "${expenseTx.category}" (${IdFormatters.rupiah(expenseTx.amountIdr)}) menjadi Pindah Saldo agar tidak dihitung sebagai pengeluaran, dan saldonya masuk ke dompet tujuan:',
+                style: const TextStyle(fontSize: 12.5),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: toId,
+                decoration: const InputDecoration(
+                  labelText: 'Masuk ke Dompet',
+                  border: OutlineInputBorder(),
+                ),
+                items: destinations
+                    .map(
+                      (w) => DropdownMenuItem(value: w.id, child: Text(w.name)),
+                    )
+                    .toList(),
+                onChanged: (v) {
+                  if (v != null) setLocal(() => toId = v);
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                await repo.convertExpenseToTransfer(
+                  expenseTx: expenseTx,
+                  toWalletId: toId,
+                );
+                if (ctx.mounted) {
+                  Navigator.pop(ctx);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                        'Berhasil direkonsiliasi menjadi Pindah Saldo (tidak dihitung sebagai pengeluaran).',
+                      ),
+                    ),
+                  );
+                }
+              },
+              child: const Text('Konversi Sekarang'),
+            ),
+          ],
+        ),
       ),
     );
   }
