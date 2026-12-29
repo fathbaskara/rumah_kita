@@ -915,7 +915,10 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
           ? IdFormatters.digitsOnlyFormatted(selectedWallet.currentBalanceIdr)
           : '',
     );
+    final nominalCtrl = TextEditingController();
     final reconNoteCtrl = TextEditingController();
+    var useNominalMode = false;
+    var deductNominal = true;
 
     await showDialog<void>(
       context: context,
@@ -924,9 +927,12 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
         child: StatefulBuilder(
           builder: (ctx, setLocal) {
             final actualVal = IdFormatters.parseDigits(actualCtrl.text);
-            final diff = selectedWallet != null
-                ? actualVal - selectedWallet!.currentBalanceIdr
-                : 0;
+            final nominalVal = IdFormatters.parseDigits(nominalCtrl.text);
+            final diff = selectedWallet == null
+                ? 0
+                : (useNominalMode
+                      ? (deductNominal ? -nominalVal : nominalVal)
+                      : actualVal - selectedWallet!.currentBalanceIdr);
 
             return AlertDialog(
               title: const Text('Rekonsiliasi Manual & Koreksi'),
@@ -984,24 +990,76 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                                     },
                                   ),
                                   const SizedBox(height: 10),
-                                  TextField(
-                                    controller: actualCtrl,
-                                    keyboardType: TextInputType.number,
-                                    inputFormatters: [
-                                      IdrCurrencyInputFormatter(),
+                                  SegmentedButton<bool>(
+                                    segments: const [
+                                      ButtonSegment(
+                                        value: false,
+                                        label: Text('Saldo Aktual'),
+                                      ),
+                                      ButtonSegment(
+                                        value: true,
+                                        label: Text('Nominal (+/-)'),
+                                      ),
                                     ],
-                                    onChanged: (_) => setLocal(() {}),
-                                    decoration: const InputDecoration(
-                                      labelText: 'Saldo Aktual di Rekening/Dompet',
-                                      prefixText: 'Rp ',
-                                      border: OutlineInputBorder(),
+                                    selected: {useNominalMode},
+                                    onSelectionChanged: (s) => setLocal(
+                                      () => useNominalMode = s.first,
                                     ),
                                   ),
+                                  const SizedBox(height: 10),
+                                  if (!useNominalMode)
+                                    TextField(
+                                      controller: actualCtrl,
+                                      keyboardType: TextInputType.number,
+                                      inputFormatters: [
+                                        IdrCurrencyInputFormatter(),
+                                      ],
+                                      onChanged: (_) => setLocal(() {}),
+                                      decoration: const InputDecoration(
+                                        labelText: 'Saldo Aktual di Rekening/Dompet',
+                                        prefixText: 'Rp ',
+                                        border: OutlineInputBorder(),
+                                      ),
+                                    )
+                                  else ...[
+                                    SegmentedButton<bool>(
+                                      segments: const [
+                                        ButtonSegment(
+                                          value: true,
+                                          label: Text('Potong (-)'),
+                                        ),
+                                        ButtonSegment(
+                                          value: false,
+                                          label: Text('Tambah (+)'),
+                                        ),
+                                      ],
+                                      selected: {deductNominal},
+                                      onSelectionChanged: (s) => setLocal(
+                                        () => deductNominal = s.first,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    TextField(
+                                      controller: nominalCtrl,
+                                      keyboardType: TextInputType.number,
+                                      inputFormatters: [
+                                        IdrCurrencyInputFormatter(),
+                                      ],
+                                      onChanged: (_) => setLocal(() {}),
+                                      decoration: InputDecoration(
+                                        labelText: deductNominal
+                                            ? 'Nominal Potong Saldo'
+                                            : 'Nominal Tambah Saldo',
+                                        prefixText: 'Rp ',
+                                        border: const OutlineInputBorder(),
+                                      ),
+                                    ),
+                                  ],
                                   const SizedBox(height: 8),
                                   Text(
                                     diff == 0
                                         ? 'Saldo sudah cocok (Selisih Rp 0)'
-                                        : 'Selisih: ${IdFormatters.rupiah(diff, showSign: true)} (akan dibuat transaksi penyesuaian untuk Sync)',
+                                        : 'Penyesuaian: ${IdFormatters.rupiah(diff, showSign: true)} → Saldo akhir ${IdFormatters.rupiah(selectedWallet!.currentBalanceIdr + diff)}',
                                     style: TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w700,
@@ -1027,7 +1085,10 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                                             await repo.reconcileWalletBalance(
                                               walletWithBalance:
                                                   selectedWallet!,
-                                              actualBalanceIdr: actualVal,
+                                              actualBalanceIdr:
+                                                  selectedWallet!
+                                                      .currentBalanceIdr +
+                                                  diff,
                                               note: reconNoteCtrl.text,
                                             );
                                             if (ctx.mounted) {
@@ -1130,6 +1191,7 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
       ),
     );
     actualCtrl.dispose();
+    nominalCtrl.dispose();
     reconNoteCtrl.dispose();
   }
 
@@ -1767,7 +1829,8 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                     label: const Text('Simpan Transaksi'),
                   ),
                   if (existing != null &&
-                      existing.type == 'expense' &&
+                      (existing.type == 'expense' ||
+                          existing.type == 'income') &&
                       !FinanceRepository.isInternalTransfer(existing)) ...[
                     const SizedBox(height: 8),
                     OutlinedButton.icon(
@@ -1784,16 +1847,27 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                                   ),
                             )
                             .toList();
-                        _showConvertExpenseToTransferDialog(
-                          context,
-                          repo,
-                          existing,
-                          cashList,
-                        );
+                        if (existing.type == 'expense') {
+                          _showConvertExpenseToTransferDialog(
+                            context,
+                            repo,
+                            existing,
+                            cashList,
+                          );
+                        } else {
+                          _showConvertIncomeToTransferDialog(
+                            context,
+                            repo,
+                            existing,
+                            cashList,
+                          );
+                        }
                       },
                       icon: const Icon(Icons.swap_horiz_rounded, size: 18),
-                      label: const Text(
-                        'Jadikan Tarik Tunai / Pindah Saldo',
+                      label: Text(
+                        existing.type == 'expense'
+                            ? 'Jadikan Tarik Tunai / Pindah Saldo'
+                            : 'Jadikan Pindah Saldo (Dari Dompet Lain)',
                       ),
                     ),
                   ],
@@ -1843,6 +1917,12 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
           existing: tx,
         ),
         onConvertExpenseToTransfer: (tx) => _showConvertExpenseToTransferDialog(
+          context,
+          repo,
+          tx,
+          cashWallets,
+        ),
+        onConvertIncomeToTransfer: (tx) => _showConvertIncomeToTransferDialog(
           context,
           repo,
           tx,
@@ -2084,6 +2164,91 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                     const SnackBar(
                       content: Text(
                         'Berhasil direkonsiliasi menjadi Pindah Saldo (tidak dihitung sebagai pengeluaran).',
+                      ),
+                    ),
+                  );
+                }
+              },
+              child: const Text('Konversi Sekarang'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showConvertIncomeToTransferDialog(
+    BuildContext context,
+    FinanceRepository repo,
+    FinanceTransaction incomeTx,
+    List<Wallet> cashWallets,
+  ) async {
+    final sources =
+        cashWallets.where((w) => w.id != incomeTx.walletId).toList();
+    if (sources.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Tidak ada dompet asal lain yang tersedia.'),
+        ),
+      );
+      return;
+    }
+
+    var fromId = sources
+        .firstWhere(
+          (w) => w.walletType == 'bank' || w.walletType == 'savings',
+          orElse: () => sources.first,
+        )
+        .id;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Rekonsiliasi Pemasukan -> Pindah Saldo'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Ubah pemasukan "${incomeTx.category}" (${IdFormatters.rupiah(incomeTx.amountIdr)}) menjadi Pindah Saldo agar saldo dompet ini tetap sama, tidak dihitung sebagai pemasukan, dan memotong dompet asal:',
+                style: const TextStyle(fontSize: 12.5),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: fromId,
+                decoration: const InputDecoration(
+                  labelText: 'Dipotong dari Dompet / Rekening Asal',
+                  border: OutlineInputBorder(),
+                ),
+                items: sources
+                    .map(
+                      (w) => DropdownMenuItem(value: w.id, child: Text(w.name)),
+                    )
+                    .toList(),
+                onChanged: (v) {
+                  if (v != null) setLocal(() => fromId = v);
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                await repo.convertIncomeToTransfer(
+                  incomeTx: incomeTx,
+                  fromWalletId: fromId,
+                );
+                if (ctx.mounted) {
+                  Navigator.pop(ctx);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                        'Berhasil direkonsiliasi menjadi Pindah Saldo (tidak dihitung sebagai pemasukan).',
                       ),
                     ),
                   );

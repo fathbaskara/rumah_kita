@@ -46,6 +46,7 @@ class WalletMutationsSheet extends StatelessWidget {
   final VoidCallback onCreateTransfer;
   final void Function(FinanceTransaction tx) onEditTx;
   final void Function(FinanceTransaction tx) onConvertExpenseToTransfer;
+  final void Function(FinanceTransaction tx) onConvertIncomeToTransfer;
 
   const WalletMutationsSheet({
     super.key,
@@ -58,6 +59,7 @@ class WalletMutationsSheet extends StatelessWidget {
     required this.onCreateTransfer,
     required this.onEditTx,
     required this.onConvertExpenseToTransfer,
+    required this.onConvertIncomeToTransfer,
   });
 
   @override
@@ -303,8 +305,10 @@ class WalletMutationsSheet extends StatelessWidget {
                           final dt = DateTime.fromMillisecondsSinceEpoch(
                             tx.transactionDate,
                           );
-                          final canConvertToTransfer =
+                          final canConvertExpense =
                               canEdit && !isIncome && !isTransfer;
+                          final canConvertIncome =
+                              canEdit && isIncome && !isTransfer;
 
                           return Card(
                             margin: const EdgeInsets.only(bottom: 8),
@@ -438,7 +442,8 @@ class WalletMutationsSheet extends StatelessWidget {
                                         ),
                                       ],
                                     ),
-                                    if (canConvertToTransfer) ...[
+                                    if (canConvertExpense ||
+                                        canConvertIncome) ...[
                                       const SizedBox(height: 4),
                                       Align(
                                         alignment: Alignment.centerRight,
@@ -452,15 +457,23 @@ class WalletMutationsSheet extends StatelessWidget {
                                           ),
                                           onPressed: () {
                                             Navigator.of(context).pop();
-                                            onConvertExpenseToTransfer(tx);
+                                            if (canConvertExpense) {
+                                              onConvertExpenseToTransfer(tx);
+                                            } else {
+                                              onConvertIncomeToTransfer(tx);
+                                            }
                                           },
                                           icon: const Icon(
                                             Icons.swap_horiz_rounded,
                                             size: 15,
                                           ),
-                                          label: const Text(
-                                            'Jadikan Tarik Tunai / Pindah Saldo',
-                                            style: TextStyle(fontSize: 11.5),
+                                          label: Text(
+                                            canConvertExpense
+                                                ? 'Jadikan Tarik Tunai / Pindah Saldo'
+                                                : 'Jadikan Pindah Saldo (Dari Dompet Lain)',
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                            ),
                                           ),
                                         ),
                                       ),

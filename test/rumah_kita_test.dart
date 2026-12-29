@@ -806,5 +806,37 @@ Berikut hasil konversi data Anda:
       walletsAfterDelete.firstWhere((w) => w.wallet.id == 'wallet-tunai').currentBalanceIdr,
       50000,
     );
+
+    // Income-to-transfer reconciliation: Tunai income becomes transfer from BCA
+    final cashIncomeId = await a.finance.saveTransaction(
+      type: 'income',
+      amountIdr: 500000,
+      category: 'Lainnya',
+      walletId: 'wallet-tunai',
+      transactionDate: DateTime(2026, 12, 11),
+      note: 'Tarik ATM BCA',
+    );
+    var summaryBefore = await a.finance.watchMonthlySummary(year: 2026, month: 12).first;
+    expect(summaryBefore.totalIncomeIdr, 500000);
+
+    final cashIncomeTx = await (a.db.select(a.db.transactions)
+          ..where((t) => t.id.equals(cashIncomeId)))
+        .getSingle();
+    await a.finance.convertIncomeToTransfer(
+      incomeTx: cashIncomeTx,
+      fromWalletId: 'wallet-bca',
+    );
+
+    final summaryAfter = await a.finance.watchMonthlySummary(year: 2026, month: 12).first;
+    expect(summaryAfter.totalIncomeIdr, 0);
+    final walletsAfterIncomeRecon = await a.finance.watchWalletsWithBalances().first;
+    expect(
+      walletsAfterIncomeRecon.firstWhere((w) => w.wallet.id == 'wallet-bca').currentBalanceIdr,
+      4500000,
+    );
+    expect(
+      walletsAfterIncomeRecon.firstWhere((w) => w.wallet.id == 'wallet-tunai').currentBalanceIdr,
+      550000,
+    );
   });
 }

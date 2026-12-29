@@ -806,6 +806,60 @@ class FinanceRepository {
     return transferGroupId;
   }
 
+  /// Reconciles an existing cash-in (`income`) transaction (e.g. recorded as
+  /// income on Tunai when it was actually withdrawn from BCA) into a transfer
+  /// from [fromWalletId] -> `incomeTx.walletId`. Keeps destination balance
+  /// unchanged, removes it from monthly income, and deducts [fromWalletId].
+  Future<String> convertIncomeToTransfer({
+    required FinanceTransaction incomeTx,
+    required String fromWalletId,
+    String? noteOverride,
+  }) async {
+    final transferGroupId = _uuid.v4();
+    final fromW = await (_db.select(
+      _db.wallets,
+    )..where((w) => w.id.equals(fromWalletId))).getSingleOrNull();
+    final toW = await (_db.select(
+      _db.wallets,
+    )..where((w) => w.id.equals(incomeTx.walletId))).getSingleOrNull();
+    final fromName = fromW?.name ?? 'Dompet Asal';
+    final toName = toW?.name ?? 'Dompet Tujuan';
+    final baseNote = (noteOverride ?? incomeTx.note).trim();
+    final txDate = DateTime.fromMillisecondsSinceEpoch(
+      incomeTx.transactionDate,
+    );
+
+    await _db.transaction(() async {
+      await saveTransaction(
+        id: 'tx-trf-out-$transferGroupId',
+        type: 'expense',
+        amountIdr: incomeTx.amountIdr,
+        category: 'Pindah Saldo / Tarik Tunai',
+        walletId: fromWalletId,
+        transactionDate: txDate,
+        note: baseNote.isNotEmpty
+            ? 'Ke $toName • $baseNote'
+            : 'Pindah saldo ke $toName',
+        linkedSourceType: 'wallet_transfer_out',
+        linkedSourceId: transferGroupId,
+      );
+      await saveTransaction(
+        id: incomeTx.id,
+        type: 'income',
+        amountIdr: incomeTx.amountIdr,
+        category: 'Pindah Saldo / Tarik Tunai',
+        walletId: incomeTx.walletId,
+        transactionDate: txDate,
+        note: baseNote.isNotEmpty
+            ? 'Dari $fromName • $baseNote'
+            : 'Terima saldo dari $fromName',
+        linkedSourceType: 'wallet_transfer_in',
+        linkedSourceId: transferGroupId,
+      );
+    });
+    return transferGroupId;
+  }
+
   /// Manually re-tags a transaction's owner ('Suami' / 'Istri') and bumps HLC
   /// so the corrected tag syncs to the partner phone.
   Future<void> manualRetagTransactionOwner({
